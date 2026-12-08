@@ -55,8 +55,15 @@ export function useSessionRefresh(load, options = {}) {
                 return;
             try {
                 const session = await load();
-                if (session.isConfigured)
-                    await session.refreshSession();
+                if (!session.isConfigured)
+                    return;
+                const result = await session.refreshSession();
+                // Signed out in another tab: stop refreshing here rather than retry forever.
+                if (result && !result.ok && result.reason === "signed-out") {
+                    stopped = true;
+                    clearSignedIn(flag);
+                    window.clearInterval(timer);
+                }
             }
             catch {
                 // The next page load sends them through sign-in if it really lapsed.

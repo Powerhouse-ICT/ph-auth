@@ -97,12 +97,12 @@ export function createMsalSession(config: MsalSessionConfig) {
   const account = (app: PublicClientApplication): AccountInfo | undefined =>
     app.getActiveAccount() ?? app.getAllAccounts()[0];
 
-  async function storeSession(idToken: string): Promise<SessionResult> {
+  async function storeSession(idToken: string, refresh = false): Promise<SessionResult> {
     const response = await fetch(sessionPath, {
       method: "POST",
       headers: { "content-type": "application/json" },
       credentials: "same-origin",
-      body: JSON.stringify({ idToken }),
+      body: JSON.stringify(refresh ? { idToken, refresh: true } : { idToken }),
     });
     const body = (await response.json().catch(() => ({}))) as { expiresIn?: number; reason?: string };
     return response.ok
@@ -148,11 +148,15 @@ export function createMsalSession(config: MsalSessionConfig) {
     return { kind: "redirecting" };
   }
 
-  /** Refreshes the cookie before its token expires. Does nothing where nobody signed in in this tab. */
-  async function refreshSession(): Promise<void> {
+  /**
+   * Refreshes the cookie before its token expires. Does nothing where nobody
+   * signed in in this tab, and never revives a session another tab signed out
+   * of: the server only renews a cookie that is still there.
+   */
+  async function refreshSession(): Promise<SessionResult | undefined> {
     const app = await client();
     const idToken = await silentIdToken(app);
-    if (idToken) await storeSession(idToken);
+    return idToken ? storeSession(idToken, true) : undefined;
   }
 
   async function hasAccount(): Promise<boolean> {

@@ -31,7 +31,7 @@ export type SignInOutcome = {
 export declare function createMsalSession(config: MsalSessionConfig): {
     isConfigured: boolean;
     completeSignIn: (returnTo: string) => Promise<SignInOutcome>;
-    refreshSession: () => Promise<void>;
+    refreshSession: () => Promise<SessionResult | undefined>;
     hasAccount: () => Promise<boolean>;
     signOut: () => Promise<void>;
 };

@@ -71,17 +71,18 @@ describe("createGate", () => {
     const res = (await gateFor(BASE)(req("/wall?x=1")))!;
     expect(res.status).toBe(302);
     const location = res.headers.get("location")!;
-    // relative, so a TLS proxy's public host is kept
-    expect(location.startsWith("/auth/login?")).toBe(true);
-    const to = new URL(location, "https://app.example");
+    // absolute: Next's adapter parses it with no base (`new NextURL(location)`)
+    const to = new URL(location);
+    expect(to.origin).toBe(new URL(req("/").url).origin);
     expect(to.pathname).toBe("/auth/login");
     expect(to.searchParams.get("returnTo")).toBe("/wall?x=1");
   });
 
-  it("behind a TLS proxy (request.url is the bind address) the redirect stays relative", async () => {
+  it("the redirect is same-origin with request.url, so Next relativizes it (TLS proxy keeps its host)", async () => {
     const gate = gateFor({ ...BASE, VERCEL: undefined, TRUST_PROXY_HEADERS: "1" });
     const res = (await gate(new Request("http://localhost:3000/wall")))!;
-    expect(res.headers.get("location")).toBe("/auth/login?returnTo=%2Fwall");
+    expect(res.headers.get("location")).toBe("http://localhost:3000/auth/login?returnTo=%2Fwall");
+    expect(() => new URL(res.headers.get("location")!)).not.toThrow();
   });
 
   it("accepts a valid token from the cookie or as Bearer", async () => {
@@ -186,6 +187,29 @@ describe("createSessionRoute", () => {
     const maxAge = Number(/Max-Age=(\d+)/.exec(cookie)![1]);
     expect(maxAge).toBeGreaterThan(3500);
     expect(maxAge).toBeLessThanOrEqual(3600);
+  });
+
+  it("refresh never revives a signed-out session (no cookie → 401 signed-out)", async () => {
+    const token = await keys.sign();
+    const res = await route().POST(post({ idToken: token, refresh: true }, { origin: "https://app.example" }));
+    expect(res.status).toBe(401);
+    expect(await res.json()).toMatchObject({ reason: "signed-out" });
+    expect(res.headers.get("set-cookie")).toBeNull();
+  });
+
+  it("refresh renews a session that still has its cookie", async () => {
+    const old = await keys.sign();
+    const fresh = await keys.sign();
+    const res = await route().POST(
+      post({ idToken: fresh, refresh: true }, { origin: "https://app.example", cookie: `${COOKIE}=${old}` }),
+    );
+    expect(res.status).toBe(200);
+    expect(res.headers.get("set-cookie")).toContain(`${COOKIE}=${fresh}`);
+  });
+
+  it("first sign-in (no refresh flag) needs no existing cookie", async () => {
+    const res = await route().POST(post({ idToken: await keys.sign() }, { origin: "https://app.example" }));
+    expect(res.status).toBe(200);
   });
 
   it("never stores a token that would not pass the gate", async () => {

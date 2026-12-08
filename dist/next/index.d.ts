@@ -49,7 +49,8 @@ export type SessionRouteOptions = {
 /**
  * The `/auth/session` route: POST `{ idToken }` checks the token exactly as
  * the gate does and stores it in the HttpOnly cookie for as long as the token
- * lasts; DELETE clears it.
+ * lasts; DELETE clears it. POST `{ idToken, refresh: true }` (the background
+ * refresh) is refused with 401 `signed-out` when there is no cookie to renew.
  *
  *   export const { POST, DELETE } = createSessionRoute({ cookieName: "foh_id_token" });
  *

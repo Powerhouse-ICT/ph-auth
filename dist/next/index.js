@@ -60,7 +60,11 @@ export function createGate(options) {
         const query = new URLSearchParams({ returnTo: safeReturnPath(`${pathname}${url.search}`, authPrefix) });
         if (decision.reason !== "sign-in-required")
             query.set("reason", decision.reason);
-        return new Response(null, { status: 302, headers: { ...NO_STORE, location: `${loginPath}?${query}` } });
+        // Absolute: Next's proxy adapter parses Location with no base, so a relative
+        // one throws. Next turns a same-origin absolute redirect back into a relative
+        // one before it reaches the browser, so a TLS proxy's public host is kept.
+        const location = new URL(`${loginPath}?${query}`, request.url).toString();
+        return new Response(null, { status: 302, headers: { ...NO_STORE, location } });
     };
 }
 /** Gated if the app's test says so for the raw path or the decoded one; undecodable paths are gated. */
@@ -80,7 +84,8 @@ function groupRefusal(reason, appName) {
 /**
  * The `/auth/session` route: POST `{ idToken }` checks the token exactly as
  * the gate does and stores it in the HttpOnly cookie for as long as the token
- * lasts; DELETE clears it.
+ * lasts; DELETE clears it. POST `{ idToken, refresh: true }` (the background
+ * refresh) is refused with 401 `signed-out` when there is no cookie to renew.
  *
  *   export const { POST, DELETE } = createSessionRoute({ cookieName: "foh_id_token" });
  *
@@ -124,6 +129,11 @@ export function createSessionRoute(options) {
         const idToken = body?.idToken;
         if (typeof idToken !== "string" || !JWT_SHAPE.test(idToken)) {
             return json({ error: "Expected { idToken }." }, 400);
+        }
+        // A background refresh only renews a session that still exists. Once a
+        // tab signs out (the cookie is cleared), another tab's timer cannot put it back.
+        if (body?.refresh === true && !readCookie(request.headers.get("cookie"), options.cookieName)) {
+            return json({ error: "Signed out.", reason: "signed-out" }, 401);
         }
         const verify = options.verify ?? verifyIdToken;
         const verified = await verify(idToken, current.entra, current.allowedGroups);

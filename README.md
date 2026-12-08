@@ -55,11 +55,14 @@ export async function proxy(request: NextRequest) {
 export const config = { matcher: ["/((?!_next/static|favicon.ico).*)"] };
 ```
 
-The redirect to the sign-in page is relative (`/auth/login?returnTo=…`) and the
-session route judges same-site from the browser's `Origin` against `Host`, so an
+The redirect to the sign-in page is an absolute URL built from `request.url`
+(Next's proxy adapter needs one, and sends a same-origin redirect to the browser
+as a relative path, so a TLS proxy's public host is kept). The session route judges same-site from the browser's `Origin` against `Host`, so an
 app behind a TLS proxy (where `request.url` is the server's bind address) works
 as long as the proxy passes the public `Host` through. A `protect` test is asked
 about the raw path and the percent-decoded one, so `/%61dmin` is gated like `/admin`.
+The background refresh posts `{ idToken, refresh: true }`, which only renews a
+cookie that still exists: signing out in one tab is not undone by another tab's timer.
 
 Next's `basePath` is not supported: the gate matches and redirects on the path
 from the site root. None of the Powerhouse apps set it.

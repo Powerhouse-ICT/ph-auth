@@ -14,9 +14,16 @@ the server with `jose`, and an HttpOnly session cookie.
 
 ## Install
 
+Install the release tarball over plain https:
+
 ```json
-"@powerhouse-ict/entra-gate": "github:Powerhouse-ICT/ph-auth#v0.1.0"
+"@powerhouse-ict/entra-gate": "https://github.com/Powerhouse-ICT/ph-auth/releases/download/v0.1.0/powerhouse-ict-entra-gate-0.1.0.tgz"
 ```
+
+It needs no registry token, no git and no ssh key, so it installs in slim Docker
+images and on CI runners. Avoid the `github:Powerhouse-ICT/ph-auth#v0.1.0` form:
+npm records it in the lockfile as `git+ssh://…`, which fails where there is no ssh
+key, and it needs `git` in the image.
 
 Peer dependencies are optional: `@azure/msal-browser` for `./client` and
 `react` for `./react`.
@@ -109,6 +116,15 @@ useSessionRefresh(async () => (await import("@/lib/msal")).session);
 
 If you pass `signedInFlag` to `createMsalSession`, pass the same value as `{ flag }` here.
 
+### Sign-out: wait to be asked (in the app)
+
+`signOut` clears the cookie and signs out of Microsoft, then Entra returns to the
+origin. If that page is gated, the gate sends the person to the sign-in page, and
+a page that calls `completeSignIn` straight away bounces them back to Microsoft.
+Have the app note the sign-out (for example a sessionStorage key set just before
+`signOut`) and show a "Sign in" button instead of calling `completeSignIn` while
+the note is there. Clear the note when the button is clicked.
+
 ## Behaviour
 
 | Request | API path (`/api/*`) | Page |
@@ -123,6 +139,9 @@ A Bearer token wins over the cookie. The session route refuses cross-site posts
 and stores only a token that would pass the gate. A token too big for a cookie
 (about 4 KB, usually from many groups) is refused with `413` and
 `reason=token-too-large`, rather than set and silently dropped by the browser.
+Page redirects are `302`. The gate only redirects page loads (API paths get JSON
+`401`/`403`), so the method change a `302` allows does not arise; an app moving
+from a gate that used `307` sees no difference for GET.
 
 ## Develop
 
@@ -130,6 +149,14 @@ and stores only a token that would pass the gate. A token too big for a cookie
 npm ci && npm run typecheck && npm test && npm run build && npm run check:ids
 ```
 
-`dist/` is committed so the package installs from a git tag. CI fails if it
-does not match the source. `check:ids` fails if a real GUID or IP range
+`dist/` is committed, so a tag is always buildable. To release, merge to `main`,
+tag `vX.Y.Z`, then attach the packed tarball (built from that tag) to a GitHub
+Release, which is what consumers install:
+
+```sh
+npm pack   # powerhouse-ict-entra-gate-X.Y.Z.tgz
+gh release create vX.Y.Z powerhouse-ict-entra-gate-X.Y.Z.tgz --title vX.Y.Z --notes "…"
+```
+
+CI fails if `dist/` does not match the source. `check:ids` fails if a real GUID or IP range
 appears in `dist/` or this README.

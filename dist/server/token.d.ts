@@ -22,7 +22,8 @@ export type Verified = {
  * Checks an Entra ID token the browser got from MSAL: Entra's RS256 signature,
  * issued by OUR tenant (issuer pinned), for THIS app (audience pinned, so a
  * token minted for another app in the tenant cannot be replayed here), and in
- * date. The tenant and object ids are then checked as well.
+ * date. The tenant and object ids are then checked as well, and an access
+ * token (same issuer and audience under v2) is refused: only an ID token signs in.
  *
  * With `allowedGroups` set, the token must carry one of them in its `groups`
  * claim (the app registration must emit security groups). Group ids are

@@ -50,9 +50,16 @@ export async function proxy(request: NextRequest) {
 }
 
 // Optional: skip the proxy for build output. The gate already treats
-// /_next/static/ and /_next/image as public, so this only saves work.
-export const config = { matcher: ["/((?!_next/static|_next/image|favicon.ico).*)"] };
+// /_next/static/ as public, so this only saves work. Do NOT skip /_next/image:
+// the image optimiser fetches whatever local URL it is given, so it stays gated.
+export const config = { matcher: ["/((?!_next/static|favicon.ico).*)"] };
 ```
+
+The redirect to the sign-in page is relative (`/auth/login?returnTo=…`) and the
+session route judges same-site from the browser's `Origin` against `Host`, so an
+app behind a TLS proxy (where `request.url` is the server's bind address) works
+as long as the proxy passes the public `Host` through. A `protect` test is asked
+about the raw path and the percent-decoded one, so `/%61dmin` is gated like `/admin`.
 
 Next's `basePath` is not supported: the gate matches and redirects on the path
 from the site root. None of the Powerhouse apps set it.

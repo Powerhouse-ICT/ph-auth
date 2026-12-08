@@ -36,13 +36,20 @@ const BASE_EXACT = ["/favicon.ico", "/robots.txt", "/manifest.webmanifest"];
  * Next's build output: the sign-in page's own scripts load from here, so gating
  * it would lock out everyone off the trusted network. It holds only the built
  * app (the same for every visitor), never data.
+ *
+ * `/_next/image` is deliberately NOT here: the image optimiser fetches whatever
+ * local URL `?url=` names (an API route, a `public/` file), so it stays gated.
+ * An app whose sign-in page needs it can add it to `publicPaths.prefixes`.
  */
-const BASE_PREFIXES = ["/_next/static/", "/_next/image"];
+const BASE_PREFIXES = ["/_next/static/"];
 /**
  * Builds the test for which paths skip the gate. The sign-in flow and a few
  * browser fetches are always public; the app names the rest. Matching is on
- * the decoded, normalised pathname a URL parser produced, never a raw string,
- * so `/auth/../api/x` cannot pass as a sign-in path.
+ * the pathname a URL parser normalised (dot segments resolved, including
+ * `%2e%2e`), never a raw string, so `/auth/../api/x` cannot pass as a sign-in
+ * path. Percent-escapes are NOT decoded here: an encoded spelling such as
+ * `/%61uth/login` simply fails to match and stays gated, which only narrows
+ * what is public.
  */
 export function publicPathMatcher(paths = {}) {
     const authPrefix = paths.authPrefix ?? DEFAULT_AUTH_PREFIX;
@@ -64,6 +71,25 @@ function normalisePath(pathname) {
         return undefined;
     try {
         return new URL(pathname, "http://localhost").pathname;
+    }
+    catch {
+        return undefined;
+    }
+}
+/**
+ * The pathname with each segment percent-decoded (an encoded "/" is kept as
+ * `%2F`, so segments cannot merge) and dot segments resolved again: the path a
+ * router that decodes would serve. Undefined if it does not decode.
+ */
+export function decodedPath(pathname) {
+    if (!pathname.startsWith("/"))
+        return undefined;
+    try {
+        const decoded = pathname
+            .split("/")
+            .map((segment) => decodeURIComponent(segment).replace(/\//g, "%2F"))
+            .join("/");
+        return normalisePath(decoded);
     }
     catch {
         return undefined;

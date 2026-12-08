@@ -3,7 +3,7 @@
  * has no dependency on `next` itself. Works in `proxy.ts` (Next 16, Node
  * runtime: the IP check needs node:net) and in route handlers.
  */
-import { DEFAULT_AUTH_PREFIX, publicPathMatcher, safeReturnPath } from "../core/paths.js";
+import { decodedPath, DEFAULT_AUTH_PREFIX, publicPathMatcher, safeReturnPath } from "../core/paths.js";
 import { assertCookieName, clearedCookie, JWT_SHAPE, readCookie, sessionCookie, } from "../server/cookies.js";
 import { decideAccess } from "../server/gate.js";
 import { canSignIn, readSettings } from "../server/settings.js";
@@ -39,7 +39,7 @@ export function createGate(options) {
     return async function gate(request) {
         const url = new URL(request.url);
         const { pathname } = url;
-        if (options.protect && !options.protect(pathname))
+        if (options.protect && !isProtected(options.protect, pathname))
             return undefined;
         const decision = await decideAccess({
             pathname,
@@ -55,12 +55,20 @@ export function createGate(options) {
             }
             return json({ error: "Sign in to use this API.", reason: decision.reason }, 401);
         }
-        const login = new URL(loginPath, url);
-        login.searchParams.set("returnTo", safeReturnPath(`${pathname}${url.search}`, authPrefix));
+        // A relative Location: behind a TLS proxy `request.url` carries the server's
+        // bind address (http://localhost:3000), not the public host.
+        const query = new URLSearchParams({ returnTo: safeReturnPath(`${pathname}${url.search}`, authPrefix) });
         if (decision.reason !== "sign-in-required")
-            login.searchParams.set("reason", decision.reason);
-        return new Response(null, { status: 302, headers: { ...NO_STORE, location: login.toString() } });
+            query.set("reason", decision.reason);
+        return new Response(null, { status: 302, headers: { ...NO_STORE, location: `${loginPath}?${query}` } });
     };
+}
+/** Gated if the app's test says so for the raw path or the decoded one; undecodable paths are gated. */
+function isProtected(protect, pathname) {
+    if (protect(pathname))
+        return true;
+    const decoded = decodedPath(pathname);
+    return decoded === undefined || protect(decoded);
 }
 /** Name plus value a browser reliably keeps (RFC 6265 asks for at least 4096 bytes per cookie). */
 const MAX_COOKIE_BYTES = 4000;
@@ -84,11 +92,26 @@ export function createSessionRoute(options) {
     assertCookieName(options.cookieName);
     const settings = options.settings ?? (() => readSettings());
     const appName = options.appName ?? "this app";
+    // Same-site is judged from the browser's own headers, never `request.url`:
+    // behind a TLS proxy that holds the server's bind address, not the public host.
     function crossSite(request, url) {
-        const origin = request.headers.get("origin");
-        if (origin && origin !== url.origin)
+        if (request.headers.get("sec-fetch-site") === "cross-site")
             return true;
-        return request.headers.get("sec-fetch-site") === "cross-site";
+        const origin = request.headers.get("origin");
+        if (!origin)
+            return false;
+        let host;
+        try {
+            host = new URL(origin).host;
+        }
+        catch {
+            return true;
+        }
+        return host !== (request.headers.get("host") ?? url.host);
+    }
+    // Secure when the browser is on https (its Origin says so) or the server is.
+    function isHttps(request, url) {
+        return url.protocol === "https:" || (request.headers.get("origin") ?? "").startsWith("https://");
     }
     async function POST(request) {
         const url = new URL(request.url);
@@ -121,7 +144,7 @@ export function createSessionRoute(options) {
             return json({ error: "Your sign-in token is too large to keep (often too many groups in it).", reason: "token-too-large" }, 413);
         }
         const response = json({ ok: true, expiresIn }, 200);
-        response.headers.append("set-cookie", sessionCookie(options.cookieName, idToken, expiresIn, url.protocol === "https:"));
+        response.headers.append("set-cookie", sessionCookie(options.cookieName, idToken, expiresIn, isHttps(request, url)));
         return response;
     }
     function DELETE(request) {
@@ -129,7 +152,7 @@ export function createSessionRoute(options) {
         if (crossSite(request, url))
             return json({ error: "Cross-site request refused." }, 403);
         const response = new Response(null, { status: 204, headers: NO_STORE });
-        response.headers.append("set-cookie", clearedCookie(options.cookieName, url.protocol === "https:"));
+        response.headers.append("set-cookie", clearedCookie(options.cookieName, isHttps(request, url)));
         return response;
     }
     return { POST, DELETE };

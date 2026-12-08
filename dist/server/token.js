@@ -17,7 +17,8 @@ function tenantKeys(tenantId) {
  * Checks an Entra ID token the browser got from MSAL: Entra's RS256 signature,
  * issued by OUR tenant (issuer pinned), for THIS app (audience pinned, so a
  * token minted for another app in the tenant cannot be replayed here), and in
- * date. The tenant and object ids are then checked as well.
+ * date. The tenant and object ids are then checked as well, and an access
+ * token (same issuer and audience under v2) is refused: only an ID token signs in.
  *
  * With `allowedGroups` set, the token must carry one of them in its `groups`
  * claim (the app registration must emit security groups). Group ids are
@@ -44,6 +45,12 @@ export async function verifyIdToken(token, entra, allowedGroups = [], keys = ten
     if (claims.tid?.toLowerCase() !== entra.tenantId.toLowerCase() || !claims.oid) {
         return { ok: false, reason: "invalid" };
     }
+    // An app registration issuing v2 access tokens gives them this same issuer
+    // and audience. Only an ID token is a sign-in: refuse anything carrying
+    // access-token-only claims (a client-credentials token, a delegated API token).
+    if (looksLikeAccessToken(claims)) {
+        return { ok: false, reason: "invalid" };
+    }
     if (allowedGroups.length > 0) {
         // Over Entra's limit (200 in a JWT) the claim is left out and only a marker
         // is sent. That is not "not a member": say so, so an operator can tell them
@@ -59,6 +66,13 @@ export async function verifyIdToken(token, entra, allowedGroups = [], keys = ten
         }
     }
     return { ok: true, claims };
+}
+/** Claims Entra puts in access tokens and never in ID tokens. */
+const ACCESS_TOKEN_CLAIMS = ["scp", "azp", "azpacr", "appid", "appidacr"];
+function looksLikeAccessToken(claims) {
+    if (ACCESS_TOKEN_CLAIMS.some((claim) => claim in claims))
+        return true;
+    return claims.idtyp === "app";
 }
 /** The token from `Authorization: Bearer <token>`, if that is what was sent. */
 export function bearerToken(headers) {

@@ -46,7 +46,6 @@ describe("publicPathMatcher", () => {
       "/logo.svg",
       // Next's build output, so the sign-in page's own scripts load
       "/_next/static/chunks/app.js",
-      "/_next/image?url=%2Flogo.png&w=64&q=75",
     ]) {
       expect(isPublic(p), p).toBe(true);
     }
@@ -64,6 +63,9 @@ describe("publicPathMatcher", () => {
       "/a/b.svg",
       "/api/x.svg",
       "/_next/data/x.json",
+      // the image optimiser fetches any local URL, so it stays gated
+      "/_next/image",
+      "/_next/image?url=%2Fapi%2Fphotos%2F1&w=64&q=75",
       "/_next/static/../../api/secret",
       "relative",
     ]) {

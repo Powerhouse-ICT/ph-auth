@@ -101,6 +101,21 @@ describe("verifyIdToken", () => {
     expect((await verifyIdToken(overage, ENTRA, [], keys.jwks)).ok).toBe(true);
   });
 
+  it("refuses an access token for this app (same issuer and audience under v2)", async () => {
+    for (const claims of [
+      { scp: "user.read" },
+      { azp: CLIENT },
+      { azpacr: "1" },
+      { appid: CLIENT },
+      { idtyp: "app", roles: ["Task.Read"] },
+    ]) {
+      const v = await verifyIdToken(await keys.sign(claims), ENTRA, [], keys.jwks);
+      expect(v, JSON.stringify(claims)).toEqual({ ok: false, reason: "invalid" });
+    }
+    // App roles alone are fine: Entra puts them in ID tokens too.
+    expect((await verifyIdToken(await keys.sign({ roles: ["Reader"] }), ENTRA, [], keys.jwks)).ok).toBe(true);
+  });
+
   it("uses the configured ids, not the token's", () => {
     expect(TENANT).not.toBe(OTHER_TENANT);
     expect(CLIENT).not.toBe(OTHER_CLIENT);

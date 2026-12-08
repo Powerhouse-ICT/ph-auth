@@ -70,10 +70,18 @@ describe("createGate", () => {
   it("page: 302 to sign-in with a safe returnTo", async () => {
     const res = (await gateFor(BASE)(req("/wall?x=1")))!;
     expect(res.status).toBe(302);
-    const to = new URL(res.headers.get("location")!);
-    expect(to.origin).toBe("https://app.example");
+    const location = res.headers.get("location")!;
+    // relative, so a TLS proxy's public host is kept
+    expect(location.startsWith("/auth/login?")).toBe(true);
+    const to = new URL(location, "https://app.example");
     expect(to.pathname).toBe("/auth/login");
     expect(to.searchParams.get("returnTo")).toBe("/wall?x=1");
+  });
+
+  it("behind a TLS proxy (request.url is the bind address) the redirect stays relative", async () => {
+    const gate = gateFor({ ...BASE, VERCEL: undefined, TRUST_PROXY_HEADERS: "1" });
+    const res = (await gate(new Request("http://localhost:3000/wall")))!;
+    expect(res.headers.get("location")).toBe("/auth/login?returnTo=%2Fwall");
   });
 
   it("accepts a valid token from the cookie or as Bearer", async () => {
@@ -104,20 +112,21 @@ describe("createGate", () => {
     expect(res.status).toBe(403);
     expect((await res.json()).reason).toBe("groups-overage");
     const page = (await gateFor(env)(req("/", { authorization: `Bearer ${token}` })))!;
-    expect(new URL(page.headers.get("location")!).searchParams.get("reason")).toBe("groups-overage");
+    expect(new URL(page.headers.get("location")!, "https://app.example").searchParams.get("reason")).toBe("groups-overage");
   });
 
   it("serves Next's build output to signed-out visitors (the sign-in page needs its scripts)", async () => {
     const gate = gateFor(BASE);
     expect(await gate(req("/_next/static/chunks/main-app.js"))).toBeUndefined();
-    expect(await gate(req("/_next/image?url=%2Flogo.png&w=64&q=75"))).toBeUndefined();
+    // the image optimiser can fetch gated local URLs, so it is not public
+    expect((await gate(req("/_next/image?url=%2Fapi%2Fphotos%2F1&w=64&q=75")))?.status).toBe(302);
     expect((await gate(req("/_next/static/../../api/data")))?.status).toBe(401);
   });
 
   it("FAIL CLOSED: production with nothing configured refuses everyone", async () => {
     const res = (await gateFor({ NODE_ENV: "production" })(req("/")))!;
     expect(res.status).toBe(302);
-    expect(new URL(res.headers.get("location")!).searchParams.get("reason")).toBe("sign-in-unavailable");
+    expect(new URL(res.headers.get("location")!, "https://app.example").searchParams.get("reason")).toBe("sign-in-unavailable");
   });
 
   it("development with nothing configured is open", async () => {
@@ -128,6 +137,21 @@ describe("createGate", () => {
     const gate = gateFor(BASE, { protect: (p) => p === "/admin" || p.startsWith("/admin/") });
     expect(await gate(req("/wall"))).toBeUndefined();
     expect((await gate(req("/admin")))?.status).toBe(302);
+  });
+
+  it("protect: a percent-encoded spelling cannot slip past", async () => {
+    const gate = gateFor(BASE, { protect: (p) => p === "/admin" || p.startsWith("/admin/") });
+    for (const p of ["/%61dmin", "/%61%64%6d%69%6e/users", "/x/%2e%2e/admin", "/%2561dmin"]) {
+      const decodedOnce = p === "/%2561dmin";
+      const res = await gate(req(p));
+      // "/%2561dmin" decodes once to "/%61dmin", which Next would not serve as /admin
+      if (decodedOnce) expect(res).toBeUndefined();
+      else expect(res?.status, p).toBe(302);
+    }
+    // an encoded slash never merges segments
+    expect(await gate(req("/x%2Fadmin"))).toBeUndefined();
+    // a path that does not decode is gated, not waved through
+    expect((await gate(req("/%E0%A4%A")))?.status).toBe(302);
   });
 
   it("refuses a login path outside the auth prefix and a bad cookie name", () => {
@@ -202,6 +226,22 @@ describe("createSessionRoute", () => {
     const token = await keys.sign();
     expect((await route().POST(post({ idToken: token }, { origin: "https://evil.example" }))).status).toBe(403);
     expect((await route().POST(post({ idToken: token }, { "sec-fetch-site": "cross-site" }))).status).toBe(403);
+    expect((await route().POST(post({ idToken: token }, { origin: "null" }))).status).toBe(403);
+  });
+
+  it("behind a TLS proxy: same-site is judged from Origin vs Host, not request.url", async () => {
+    const token = await keys.sign();
+    const behindProxy = (origin: string) =>
+      new Request("http://localhost:3000/auth/session", {
+        method: "POST",
+        headers: { "content-type": "application/json", host: "planner.example", origin },
+        body: JSON.stringify({ idToken: token }),
+      });
+    const ok = await route().POST(behindProxy("https://planner.example"));
+    expect(ok.status).toBe(200);
+    // the browser is on https, so the cookie is Secure although the server saw http
+    expect(ok.headers.get("set-cookie")).toMatch(/Secure/);
+    expect((await route().POST(behindProxy("https://evil.example"))).status).toBe(403);
   });
 
   it("503 when sign-in is not configured", async () => {

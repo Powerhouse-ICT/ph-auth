@@ -13,7 +13,11 @@ export type GateOptions = {
     loginPath?: string;
     /** Paths that skip the gate, on top of the sign-in flow. */
     publicPaths?: PublicPaths;
-    /** Only these paths are gated; default every path. takeover gates "/admin" alone, for instance. */
+    /**
+     * Only these paths are gated; default every path. takeover gates "/admin" alone, for instance.
+     * It is asked about both the raw and the percent-decoded path, and a yes to either gates the
+     * request, so `/%61dmin` cannot slip past a check for "/admin".
+     */
     protect?: (pathname: string) => boolean;
     /** Requests answered with JSON 401/403 rather than a redirect. Default: under "/api/". */
     isApi?: (pathname: string) => boolean;

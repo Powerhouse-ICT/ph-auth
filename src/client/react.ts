@@ -1,0 +1,79 @@
+/**
+ * React side: keeps a signed-in tab's cookie ahead of its token's expiry, so a
+ * screen left open off the trusted network keeps loading data rather than
+ * meeting a 401 an hour in. In a tab where nobody signed in, it never loads MSAL.
+ *
+ *   useSessionRefresh(async () => (await import("@/lib/msal")).session);
+ *
+ * Mark the tab after a sign-in with `markSignedIn()`, and clear it on sign-out.
+ */
+import { useEffect } from "react";
+
+export const SIGNED_IN_FLAG = "entra-gate-signed-in";
+
+// Well inside an Entra ID token's hour: a refresh only fetches a new token once
+// the current one has under ten minutes left, so most ticks cost nothing.
+const DEFAULT_INTERVAL_MS = 5 * 60 * 1000;
+
+function storage(): Storage | undefined {
+  try {
+    return window.sessionStorage;
+  } catch {
+    return undefined;
+  }
+}
+
+export function markSignedIn(flag: string = SIGNED_IN_FLAG): void {
+  try {
+    storage()?.setItem(flag, "1");
+  } catch {
+    // Without storage the tab just is not refreshed; the gate sends them to sign in.
+  }
+}
+
+export function clearSignedIn(flag: string = SIGNED_IN_FLAG): void {
+  try {
+    storage()?.removeItem(flag);
+  } catch {
+    // As above.
+  }
+}
+
+export function isSignedInHere(flag: string = SIGNED_IN_FLAG): boolean {
+  try {
+    return storage()?.getItem(flag) === "1";
+  } catch {
+    return false;
+  }
+}
+
+type Refreshable = { isConfigured: boolean; refreshSession(): Promise<void> };
+
+export function useSessionRefresh(
+  load: () => Promise<Refreshable>,
+  options: { flag?: string; intervalMs?: number } = {},
+): void {
+  const { flag = SIGNED_IN_FLAG, intervalMs = DEFAULT_INTERVAL_MS } = options;
+
+  useEffect(() => {
+    if (!isSignedInHere(flag)) return;
+    let stopped = false;
+    const refresh = async () => {
+      if (stopped) return;
+      try {
+        const session = await load();
+        if (session.isConfigured) await session.refreshSession();
+      } catch {
+        // The next page load sends them through sign-in if it really lapsed.
+      }
+    };
+    void refresh();
+    const timer = window.setInterval(() => void refresh(), intervalMs);
+    return () => {
+      stopped = true;
+      window.clearInterval(timer);
+    };
+    // `load` is expected to be stable; re-running on each render would restart the timer.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [flag, intervalMs]);
+}

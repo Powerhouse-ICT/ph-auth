@@ -1,0 +1,178 @@
+import { beforeAll, describe, expect, it } from "vitest";
+
+import { createGate, createSessionRoute } from "../src/next/index.js";
+import { readSettings, type Env } from "../src/server/settings.js";
+import { verifyIdToken } from "../src/server/token.js";
+import { CLIENT, GROUP, makeKeys, OTHER_CLIENT, TENANT, type Keys } from "./helpers.js";
+
+let keys: Keys;
+beforeAll(async () => {
+  keys = await makeKeys();
+});
+
+const BASE: Env = {
+  NODE_ENV: "production",
+  NEXT_PUBLIC_MSAL_TENANT_ID: TENANT,
+  NEXT_PUBLIC_MSAL_CLIENT_ID: CLIENT,
+  AUTH_TRUSTED_IP_RANGES: "203.0.113.0/24",
+  VERCEL: "1",
+};
+
+const COOKIE = "app_id_token";
+
+function gateFor(env: Env, extra: Partial<Parameters<typeof createGate>[0]> = {}) {
+  return createGate({
+    cookieName: COOKIE,
+    appName: "Test",
+    publicPaths: { exact: ["/api/health"] },
+    settings: () => readSettings(env),
+    verify: (t, e, g) => verifyIdToken(t, e, g, keys.jwks),
+    ...extra,
+  });
+}
+
+const req = (path: string, headers: Record<string, string> = {}, init: RequestInit = {}) =>
+  new Request(`https://app.example${path}`, { ...init, headers });
+
+describe("createGate", () => {
+  it("lets public paths through", async () => {
+    expect(await gateFor(BASE)(req("/api/health"))).toBeUndefined();
+    expect(await gateFor(BASE)(req("/auth/login"))).toBeUndefined();
+  });
+
+  it("lets the trusted network through on Vercel", async () => {
+    expect(await gateFor(BASE)(req("/", { "x-real-ip": "203.0.113.5" }))).toBeUndefined();
+  });
+
+  it("SPOOF: a forged x-forwarded-for does not get in", async () => {
+    const res = await gateFor(BASE)(req("/api/data", { "x-forwarded-for": "203.0.113.5" }));
+    expect(res?.status).toBe(401);
+  });
+
+  it("SPOOF: x-real-ip is not believed off Vercel", async () => {
+    const env = { ...BASE, VERCEL: undefined };
+    const res = await gateFor(env)(req("/api/data", { "x-real-ip": "203.0.113.5" }));
+    expect(res?.status).toBe(401);
+  });
+
+  it("x-real-ip is believed behind a proxy the operator vouches for", async () => {
+    const env = { ...BASE, VERCEL: undefined, TRUST_PROXY_HEADERS: "1" };
+    expect(await gateFor(env)(req("/", { "x-real-ip": "203.0.113.5" }))).toBeUndefined();
+  });
+
+  it("API: 401 JSON with no-store when signed out", async () => {
+    const res = (await gateFor(BASE)(req("/api/data")))!;
+    expect(res.status).toBe(401);
+    expect(res.headers.get("cache-control")).toBe("no-store");
+    expect(await res.json()).toMatchObject({ reason: "sign-in-required" });
+  });
+
+  it("page: 302 to sign-in with a safe returnTo", async () => {
+    const res = (await gateFor(BASE)(req("/wall?x=1")))!;
+    expect(res.status).toBe(302);
+    const to = new URL(res.headers.get("location")!);
+    expect(to.origin).toBe("https://app.example");
+    expect(to.pathname).toBe("/auth/login");
+    expect(to.searchParams.get("returnTo")).toBe("/wall?x=1");
+  });
+
+  it("accepts a valid token from the cookie or as Bearer", async () => {
+    const token = await keys.sign();
+    expect(await gateFor(BASE)(req("/api/data", { cookie: `x=1; ${COOKIE}=${token}` }))).toBeUndefined();
+    expect(await gateFor(BASE)(req("/api/data", { authorization: `Bearer ${token}` }))).toBeUndefined();
+  });
+
+  it("refuses a token for another app, and a cookie under another name", async () => {
+    const wrongAud = await keys.sign({}, { audience: OTHER_CLIENT });
+    expect((await gateFor(BASE)(req("/api/data", { cookie: `${COOKIE}=${wrongAud}` })))?.status).toBe(401);
+    const good = await keys.sign();
+    expect((await gateFor(BASE)(req("/api/data", { cookie: `other_cookie=${good}` })))?.status).toBe(401);
+  });
+
+  it("403 when signed in but not in an allowed group", async () => {
+    const env = { ...BASE, AUTH_ALLOWED_GROUP_IDS: GROUP };
+    const token = await keys.sign({ groups: ["nope"] });
+    const res = (await gateFor(env)(req("/api/data", { authorization: `Bearer ${token}` })))!;
+    expect(res.status).toBe(403);
+    expect((await res.json()).error).toContain("Test");
+  });
+
+  it("FAIL CLOSED: production with nothing configured refuses everyone", async () => {
+    const res = (await gateFor({ NODE_ENV: "production" })(req("/")))!;
+    expect(res.status).toBe(302);
+    expect(new URL(res.headers.get("location")!).searchParams.get("reason")).toBe("sign-in-unavailable");
+  });
+
+  it("development with nothing configured is open", async () => {
+    expect(await gateFor({ NODE_ENV: "development" })(req("/api/data"))).toBeUndefined();
+  });
+
+  it("protect limits the gate to some paths", async () => {
+    const gate = gateFor(BASE, { protect: (p) => p === "/admin" || p.startsWith("/admin/") });
+    expect(await gate(req("/wall"))).toBeUndefined();
+    expect((await gate(req("/admin")))?.status).toBe(302);
+  });
+
+  it("refuses a login path outside the auth prefix and a bad cookie name", () => {
+    expect(() => createGate({ cookieName: COOKIE, loginPath: "/login" })).toThrow();
+    expect(() => createGate({ cookieName: "a;b" })).toThrow();
+  });
+});
+
+describe("createSessionRoute", () => {
+  const route = () =>
+    createSessionRoute({
+      cookieName: COOKIE,
+      settings: () => readSettings(BASE),
+      verify: (t, e, g) => verifyIdToken(t, e, g, keys.jwks),
+    });
+
+  const post = (body: unknown, headers: Record<string, string> = {}) =>
+    req("/auth/session", { "content-type": "application/json", ...headers }, {
+      method: "POST",
+      body: typeof body === "string" ? body : JSON.stringify(body),
+    });
+
+  it("stores a verified token in an HttpOnly, Secure, Lax cookie for the token's life", async () => {
+    const token = await keys.sign();
+    const res = await route().POST(post({ idToken: token }, { origin: "https://app.example" }));
+    expect(res.status).toBe(200);
+    const cookie = res.headers.get("set-cookie")!;
+    expect(cookie).toContain(`${COOKIE}=${token}`);
+    expect(cookie).toMatch(/HttpOnly/);
+    expect(cookie).toMatch(/Secure/);
+    expect(cookie).toMatch(/SameSite=Lax/);
+    const maxAge = Number(/Max-Age=(\d+)/.exec(cookie)![1]);
+    expect(maxAge).toBeGreaterThan(3500);
+    expect(maxAge).toBeLessThanOrEqual(3600);
+  });
+
+  it("never stores a token that would not pass the gate", async () => {
+    const bad = await keys.sign({}, { audience: OTHER_CLIENT });
+    const res = await route().POST(post({ idToken: bad }));
+    expect(res.status).toBe(401);
+    expect(res.headers.get("set-cookie")).toBeNull();
+  });
+
+  it("400 for a malformed body or a non-JWT (no cookie injection)", async () => {
+    expect((await route().POST(post("not json"))).status).toBe(400);
+    expect((await route().POST(post({ idToken: "a.b.c; Domain=evil.example" }))).status).toBe(400);
+  });
+
+  it("refuses a cross-site POST", async () => {
+    const token = await keys.sign();
+    expect((await route().POST(post({ idToken: token }, { origin: "https://evil.example" }))).status).toBe(403);
+    expect((await route().POST(post({ idToken: token }, { "sec-fetch-site": "cross-site" }))).status).toBe(403);
+  });
+
+  it("503 when sign-in is not configured", async () => {
+    const r = createSessionRoute({ cookieName: COOKIE, settings: () => readSettings({ NODE_ENV: "production" }) });
+    expect((await r.POST(post({ idToken: await keys.sign() }))).status).toBe(503);
+  });
+
+  it("DELETE clears the cookie", () => {
+    const res = route().DELETE(req("/auth/session", {}, { method: "DELETE" }));
+    expect(res.status).toBe(204);
+    expect(res.headers.get("set-cookie")).toMatch(new RegExp(`^${COOKIE}=; .*Max-Age=0`));
+  });
+});

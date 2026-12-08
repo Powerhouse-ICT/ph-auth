@@ -13,7 +13,24 @@ import {
 } from "../server/cookies.js";
 import { decideAccess, type AccessDecision, type TokenVerifier } from "../server/gate.js";
 import { canSignIn, readSettings, type GateSettings } from "../server/settings.js";
-import { verifyIdToken } from "../server/token.js";
+import { verifyIdToken, type IdTokenClaims } from "../server/token.js";
+import { decodeJwt } from "jose";
+
+// Same tenant and user. The cookie is only decoded, not verified: it is compared
+// with a token that was just verified, and an unreadable one counts as different.
+function sameIdentity(cookieToken: string, claims: IdTokenClaims): boolean {
+  try {
+    const held = decodeJwt(cookieToken) as IdTokenClaims;
+    return (
+      typeof held.tid === "string" &&
+      typeof held.oid === "string" &&
+      held.tid.toLowerCase() === (claims.tid ?? "").toLowerCase() &&
+      held.oid.toLowerCase() === (claims.oid ?? "").toLowerCase()
+    );
+  } catch {
+    return false;
+  }
+}
 
 const NO_STORE = { "cache-control": "no-store" };
 
@@ -207,6 +224,16 @@ export function createSessionRoute(options: SessionRouteOptions) {
         },
         forbidden ? 403 : 401,
       );
+    }
+
+    // A refresh renews the session it belongs to, never someone else's: on a shared
+    // device the last user's leftover tab must not swap the next user's cookie for
+    // its own account. No cookie at all (it lapsed) is still renewed.
+    if (refresh) {
+      const existing = readCookie(request.headers.get("cookie"), options.cookieName);
+      if (existing && !sameIdentity(existing, verified.claims)) {
+        return json({ error: "Signed out.", reason: "signed-out" }, 401);
+      }
     }
 
     const expiresIn = Math.max(0, (verified.claims.exp ?? 0) - Math.floor(Date.now() / 1000));

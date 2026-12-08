@@ -64,7 +64,10 @@ about the raw path and the percent-decoded one, so `/%61dmin` is gated like `/ad
 The background refresh posts `{ idToken, refresh: true }`. Sign-out (DELETE) leaves a
 `<cookieName>_signed_out` marker that refuses those refreshes, so signing out in one
 tab is not undone by another tab's timer; a cookie that merely lapsed is still renewed,
-and the next real sign-in clears the marker.
+and the next real sign-in clears the marker. A refresh also renews only the session it
+belongs to: if a cookie is present for a different user (same `tid` + `oid` required), it
+is refused with `signed-out`, so the last user's leftover tab on a shared device cannot
+swap the next user's session for its own.
 
 Next's `basePath` is not supported: the gate matches and redirects on the path
 from the site root. None of the Powerhouse apps set it.
@@ -87,6 +90,12 @@ const session = createMsalSession({
 });
 await session.completeSignIn(returnTo); // redirects to Entra, then posts the token to /auth/session
 ```
+
+Entra sends its reply to `redirectUri`, which defaults to this site's origin +
+`/auth/login` (change the path with `loginPath`). It must be the page that calls
+`completeSignIn`, since that is what redeems the reply, and it must be registered on the
+app registration as an SPA redirect URI exactly, for each host the app is served on. After
+sign-out Entra returns to the origin (`postLogoutRedirectUri`), so register that too.
 
 `completeSignIn` marks the tab signed in and `signOut` clears the mark, so all that
 is left is `useSessionRefresh` from `./react` in the layout to keep the cookie fresh

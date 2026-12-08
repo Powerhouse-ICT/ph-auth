@@ -39,7 +39,11 @@ export function createMsalSession(config) {
     const scopes = config.scopes ?? ["User.Read"];
     const signedInFlag = config.signedInFlag ?? SIGNED_IN_FLAG;
     const isConfigured = Boolean(clientId && tenantId);
-    const redirectUri = () => config.redirectUri?.trim() || window.location.origin;
+    // The reply must land on the page that redeems it (completeSignIn). The site root
+    // may be ungated and never call it, which would loop sign-in forever.
+    const loginPath = config.loginPath ?? "/auth/login";
+    const redirectUri = () => config.redirectUri?.trim() || new URL(loginPath, window.location.origin).toString();
+    const postLogoutRedirectUri = () => config.postLogoutRedirectUri?.trim() || window.location.origin;
     let ready;
     function client() {
         if (!clientId || !tenantId) {
@@ -137,7 +141,7 @@ export function createMsalSession(config) {
         if (!isConfigured)
             return;
         const app = await client();
-        await app.logoutRedirect({ account: account(app) ?? null, postLogoutRedirectUri: redirectUri() });
+        await app.logoutRedirect({ account: account(app) ?? null, postLogoutRedirectUri: postLogoutRedirectUri() });
     }
     return { isConfigured, completeSignIn, refreshSession, hasAccount, signOut };
 }

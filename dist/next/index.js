@@ -8,6 +8,21 @@ import { assertCookieName, clearedCookie, JWT_SHAPE, readCookie, sessionCookie, 
 import { decideAccess } from "../server/gate.js";
 import { canSignIn, readSettings } from "../server/settings.js";
 import { verifyIdToken } from "../server/token.js";
+import { decodeJwt } from "jose";
+// Same tenant and user. The cookie is only decoded, not verified: it is compared
+// with a token that was just verified, and an unreadable one counts as different.
+function sameIdentity(cookieToken, claims) {
+    try {
+        const held = decodeJwt(cookieToken);
+        return (typeof held.tid === "string" &&
+            typeof held.oid === "string" &&
+            held.tid.toLowerCase() === (claims.tid ?? "").toLowerCase() &&
+            held.oid.toLowerCase() === (claims.oid ?? "").toLowerCase());
+    }
+    catch {
+        return false;
+    }
+}
 const NO_STORE = { "cache-control": "no-store" };
 // How long a sign-out keeps other tabs' background refresh from reviving the
 // session. Far longer than a refresh tick, so every open tab sees it.
@@ -153,6 +168,15 @@ export function createSessionRoute(options) {
                     : "That sign-in could not be verified.",
                 reason: verified.reason,
             }, forbidden ? 403 : 401);
+        }
+        // A refresh renews the session it belongs to, never someone else's: on a shared
+        // device the last user's leftover tab must not swap the next user's cookie for
+        // its own account. No cookie at all (it lapsed) is still renewed.
+        if (refresh) {
+            const existing = readCookie(request.headers.get("cookie"), options.cookieName);
+            if (existing && !sameIdentity(existing, verified.claims)) {
+                return json({ error: "Signed out.", reason: "signed-out" }, 401);
+            }
         }
         const expiresIn = Math.max(0, (verified.claims.exp ?? 0) - Math.floor(Date.now() / 1000));
         // Browsers silently drop a cookie over ~4 KB, which would loop sign-in

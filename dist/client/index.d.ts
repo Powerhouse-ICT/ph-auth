@@ -3,8 +3,16 @@ export { safeReturnPath };
 export type MsalSessionConfig = {
     clientId: string | undefined;
     tenantId: string | undefined;
-    /** Must be registered on the app as an SPA redirect URI exactly. Default: this site's origin. */
+    /**
+     * Where Entra sends the sign-in reply: the page that calls `completeSignIn`.
+     * Must be registered on the app as an SPA redirect URI exactly.
+     * Default: this site's origin + `loginPath`.
+     */
     redirectUri?: string | undefined;
+    /** The sign-in page's path, used for the default `redirectUri`. Default "/auth/login". */
+    loginPath?: string;
+    /** Where Entra returns after sign-out (register it too). Default: this site's origin. */
+    postLogoutRedirectUri?: string | undefined;
     /** Default "/auth/session". */
     sessionPath?: string;
     /** Default ["User.Read"]; the ID token comes back alongside. */

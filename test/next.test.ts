@@ -215,6 +215,42 @@ describe("createSessionRoute", () => {
     expect(cookies).not.toContain(MARKER);
   });
 
+  it("refresh never swaps the current cookie for another user's session (shared device)", async () => {
+    // User B signed in after A signed out (marker cleared); A's leftover tab refreshes.
+    const bCookie = await keys.sign({ oid: "user-b" });
+    const aToken = await keys.sign({ oid: "user-a" });
+    const res = await route().POST(
+      post({ idToken: aToken, refresh: true }, { origin: "https://app.example", cookie: `${COOKIE}=${bCookie}` }),
+    );
+    expect(res.status).toBe(401);
+    expect(await res.json()).toMatchObject({ reason: "signed-out" });
+    expect(res.headers.get("set-cookie")).toBeNull();
+
+    // An unreadable cookie counts as someone else's too.
+    const junk = await route().POST(
+      post({ idToken: aToken, refresh: true }, { origin: "https://app.example", cookie: `${COOKIE}=not.a.jwt` }),
+    );
+    expect(junk.status).toBe(401);
+  });
+
+  it("refresh renews the same user's cookie", async () => {
+    const held = await keys.sign({ oid: "user-a" });
+    const fresh = await keys.sign({ oid: "USER-A" });
+    const res = await route().POST(
+      post({ idToken: fresh, refresh: true }, { origin: "https://app.example", cookie: `${COOKIE}=${held}` }),
+    );
+    expect(res.status).toBe(200);
+    expect(res.headers.get("set-cookie")).toContain(`${COOKIE}=${fresh}`);
+  });
+
+  it("a real sign-in replaces any current cookie (it is the user's own choice)", async () => {
+    const other = await keys.sign({ oid: "user-b" });
+    const res = await route().POST(
+      post({ idToken: await keys.sign({ oid: "user-a" }) }, { origin: "https://app.example", cookie: `${COOKIE}=${other}` }),
+    );
+    expect(res.status).toBe(200);
+  });
+
   it("a real sign-in works past the marker and clears it", async () => {
     const res = await route().POST(
       post({ idToken: await keys.sign() }, { origin: "https://app.example", cookie: `${MARKER}=1` }),

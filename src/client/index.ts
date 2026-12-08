@@ -29,8 +29,16 @@ export { safeReturnPath };
 export type MsalSessionConfig = {
   clientId: string | undefined;
   tenantId: string | undefined;
-  /** Must be registered on the app as an SPA redirect URI exactly. Default: this site's origin. */
+  /**
+   * Where Entra sends the sign-in reply: the page that calls `completeSignIn`.
+   * Must be registered on the app as an SPA redirect URI exactly.
+   * Default: this site's origin + `loginPath`.
+   */
   redirectUri?: string | undefined;
+  /** The sign-in page's path, used for the default `redirectUri`. Default "/auth/login". */
+  loginPath?: string;
+  /** Where Entra returns after sign-out (register it too). Default: this site's origin. */
+  postLogoutRedirectUri?: string | undefined;
   /** Default "/auth/session". */
   sessionPath?: string;
   /** Default ["User.Read"]; the ID token comes back alongside. */
@@ -72,7 +80,12 @@ export function createMsalSession(config: MsalSessionConfig) {
   const signedInFlag = config.signedInFlag ?? SIGNED_IN_FLAG;
   const isConfigured = Boolean(clientId && tenantId);
 
-  const redirectUri = () => config.redirectUri?.trim() || window.location.origin;
+  // The reply must land on the page that redeems it (completeSignIn). The site root
+  // may be ungated and never call it, which would loop sign-in forever.
+  const loginPath = config.loginPath ?? "/auth/login";
+  const redirectUri = () =>
+    config.redirectUri?.trim() || new URL(loginPath, window.location.origin).toString();
+  const postLogoutRedirectUri = () => config.postLogoutRedirectUri?.trim() || window.location.origin;
 
   let ready: Promise<PublicClientApplication> | undefined;
 
@@ -175,7 +188,7 @@ export function createMsalSession(config: MsalSessionConfig) {
     await fetch(sessionPath, { method: "DELETE", credentials: "same-origin" });
     if (!isConfigured) return;
     const app = await client();
-    await app.logoutRedirect({ account: account(app) ?? null, postLogoutRedirectUri: redirectUri() });
+    await app.logoutRedirect({ account: account(app) ?? null, postLogoutRedirectUri: postLogoutRedirectUri() });
   }
 
   return { isConfigured, completeSignIn, refreshSession, hasAccount, signOut };

@@ -189,27 +189,38 @@ describe("createSessionRoute", () => {
     expect(maxAge).toBeLessThanOrEqual(3600);
   });
 
-  it("refresh never revives a signed-out session (no cookie → 401 signed-out)", async () => {
-    const token = await keys.sign();
-    const res = await route().POST(post({ idToken: token, refresh: true }, { origin: "https://app.example" }));
+  const MARKER = `${COOKIE}_signed_out`;
+
+  it("sign-out leaves a marker, and refresh never revives the session past it", async () => {
+    const out = route().DELETE(req("/auth/session", { origin: "https://app.example" }, { method: "DELETE" }));
+    expect(out.status).toBe(204);
+    const cookies = out.headers.get("set-cookie")!;
+    expect(cookies).toContain(`${COOKIE}=; `);
+    expect(cookies).toMatch(new RegExp(`${MARKER}=1; .*HttpOnly`));
+
+    const res = await route().POST(
+      post({ idToken: await keys.sign(), refresh: true }, { origin: "https://app.example", cookie: `${MARKER}=1` }),
+    );
     expect(res.status).toBe(401);
     expect(await res.json()).toMatchObject({ reason: "signed-out" });
     expect(res.headers.get("set-cookie")).toBeNull();
   });
 
-  it("refresh renews a session that still has its cookie", async () => {
-    const old = await keys.sign();
+  it("refresh renews a cookie that merely lapsed (no cookie, no marker)", async () => {
     const fresh = await keys.sign();
-    const res = await route().POST(
-      post({ idToken: fresh, refresh: true }, { origin: "https://app.example", cookie: `${COOKIE}=${old}` }),
-    );
+    const res = await route().POST(post({ idToken: fresh, refresh: true }, { origin: "https://app.example" }));
     expect(res.status).toBe(200);
-    expect(res.headers.get("set-cookie")).toContain(`${COOKIE}=${fresh}`);
+    const cookies = res.headers.get("set-cookie")!;
+    expect(cookies).toContain(`${COOKIE}=${fresh}`);
+    expect(cookies).not.toContain(MARKER);
   });
 
-  it("first sign-in (no refresh flag) needs no existing cookie", async () => {
-    const res = await route().POST(post({ idToken: await keys.sign() }, { origin: "https://app.example" }));
+  it("a real sign-in works past the marker and clears it", async () => {
+    const res = await route().POST(
+      post({ idToken: await keys.sign() }, { origin: "https://app.example", cookie: `${MARKER}=1` }),
+    );
     expect(res.status).toBe(200);
+    expect(res.headers.get("set-cookie")).toMatch(new RegExp(`${MARKER}=; .*Max-Age=0`));
   });
 
   it("never stores a token that would not pass the gate", async () => {

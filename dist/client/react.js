@@ -20,9 +20,10 @@ function storage() {
         return undefined;
     }
 }
+/** Marks this tab signed in. Each sign-in gets a fresh mark, so a stale reply cannot clear a newer one. */
 export function markSignedIn(flag = SIGNED_IN_FLAG) {
     try {
-        storage()?.setItem(flag, "1");
+        storage()?.setItem(flag, `${Date.now()}-${Math.random().toString(36).slice(2)}`);
     }
     catch {
         // Without storage the tab just is not refreshed; the gate sends them to sign in.
@@ -36,41 +37,51 @@ export function clearSignedIn(flag = SIGNED_IN_FLAG) {
         // As above.
     }
 }
-export function isSignedInHere(flag = SIGNED_IN_FLAG) {
+function signedInMark(flag) {
     try {
-        return storage()?.getItem(flag) === "1";
+        return storage()?.getItem(flag) || undefined;
     }
     catch {
-        return false;
+        return undefined;
+    }
+}
+export function isSignedInHere(flag = SIGNED_IN_FLAG) {
+    return signedInMark(flag) !== undefined;
+}
+/**
+ * One refresh tick. The flag is read on every tick, so a tab that signs in
+ * without a full reload is picked up, and MSAL is never loaded where nobody
+ * signed in. Only a real sign-out (the server's `signed-out`) clears the flag,
+ * and only the mark this tick started with; a cookie that merely lapsed (a
+ * sleeping laptop) is renewed on the next tick.
+ */
+export async function refreshTick(load, flag = SIGNED_IN_FLAG) {
+    const mark = signedInMark(flag);
+    if (!mark)
+        return;
+    try {
+        const session = await load();
+        if (!session.isConfigured)
+            return;
+        const result = await session.refreshSession();
+        if (result && !result.ok && result.reason === "signed-out" && signedInMark(flag) === mark) {
+            clearSignedIn(flag);
+        }
+    }
+    catch {
+        // The next tick tries again; the gate sends them through sign-in if it really lapsed.
     }
 }
 export function useSessionRefresh(load, options = {}) {
     const { flag = SIGNED_IN_FLAG, intervalMs = DEFAULT_INTERVAL_MS } = options;
     useEffect(() => {
-        if (!isSignedInHere(flag))
-            return;
         let stopped = false;
-        const refresh = async () => {
-            if (stopped)
-                return;
-            try {
-                const session = await load();
-                if (!session.isConfigured)
-                    return;
-                const result = await session.refreshSession();
-                // Signed out in another tab: stop refreshing here rather than retry forever.
-                if (result && !result.ok && result.reason === "signed-out") {
-                    stopped = true;
-                    clearSignedIn(flag);
-                    window.clearInterval(timer);
-                }
-            }
-            catch {
-                // The next page load sends them through sign-in if it really lapsed.
-            }
+        const tick = () => {
+            if (!stopped)
+                void refreshTick(load, flag);
         };
-        void refresh();
-        const timer = window.setInterval(() => void refresh(), intervalMs);
+        tick();
+        const timer = window.setInterval(tick, intervalMs);
         return () => {
             stopped = true;
             window.clearInterval(timer);

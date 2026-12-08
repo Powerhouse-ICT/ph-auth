@@ -61,8 +61,10 @@ as a relative path, so a TLS proxy's public host is kept). The session route jud
 app behind a TLS proxy (where `request.url` is the server's bind address) works
 as long as the proxy passes the public `Host` through. A `protect` test is asked
 about the raw path and the percent-decoded one, so `/%61dmin` is gated like `/admin`.
-The background refresh posts `{ idToken, refresh: true }`, which only renews a
-cookie that still exists: signing out in one tab is not undone by another tab's timer.
+The background refresh posts `{ idToken, refresh: true }`. Sign-out (DELETE) leaves a
+`<cookieName>_signed_out` marker that refuses those refreshes, so signing out in one
+tab is not undone by another tab's timer; a cookie that merely lapsed is still renewed,
+and the next real sign-in clears the marker.
 
 Next's `basePath` is not supported: the gate matches and redirects on the path
 from the site root. None of the Powerhouse apps set it.

@@ -9,6 +9,9 @@ import { decideAccess } from "../server/gate.js";
 import { canSignIn, readSettings } from "../server/settings.js";
 import { verifyIdToken } from "../server/token.js";
 const NO_STORE = { "cache-control": "no-store" };
+// How long a sign-out keeps other tabs' background refresh from reviving the
+// session. Far longer than a refresh tick, so every open tab sees it.
+const SIGNED_OUT_SECONDS = 24 * 60 * 60;
 function json(body, status) {
     return new Response(JSON.stringify(body), {
         status,
@@ -84,8 +87,9 @@ function groupRefusal(reason, appName) {
 /**
  * The `/auth/session` route: POST `{ idToken }` checks the token exactly as
  * the gate does and stores it in the HttpOnly cookie for as long as the token
- * lasts; DELETE clears it. POST `{ idToken, refresh: true }` (the background
- * refresh) is refused with 401 `signed-out` when there is no cookie to renew.
+ * lasts; DELETE clears it and leaves a `<cookieName>_signed_out` marker. POST
+ * `{ idToken, refresh: true }` (the background refresh) is refused with 401
+ * `signed-out` while that marker is there; a plain POST (a real sign-in) clears it.
  *
  *   export const { POST, DELETE } = createSessionRoute({ cookieName: "foh_id_token" });
  *
@@ -97,6 +101,7 @@ export function createSessionRoute(options) {
     assertCookieName(options.cookieName);
     const settings = options.settings ?? (() => readSettings());
     const appName = options.appName ?? "this app";
+    const signedOutName = `${options.cookieName}_signed_out`;
     // Same-site is judged from the browser's own headers, never `request.url`:
     // behind a TLS proxy that holds the server's bind address, not the public host.
     function crossSite(request, url) {
@@ -130,9 +135,11 @@ export function createSessionRoute(options) {
         if (typeof idToken !== "string" || !JWT_SHAPE.test(idToken)) {
             return json({ error: "Expected { idToken }." }, 400);
         }
-        // A background refresh only renews a session that still exists. Once a
-        // tab signs out (the cookie is cleared), another tab's timer cannot put it back.
-        if (body?.refresh === true && !readCookie(request.headers.get("cookie"), options.cookieName)) {
+        // Sign-out leaves a marker, so another tab's background refresh cannot put
+        // the session back. A cookie that merely lapsed (a sleeping laptop) has no
+        // marker and is renewed as before. Only an explicit sign-in clears it.
+        const refresh = body?.refresh === true;
+        if (refresh && readCookie(request.headers.get("cookie"), signedOutName)) {
             return json({ error: "Signed out.", reason: "signed-out" }, 401);
         }
         const verify = options.verify ?? verifyIdToken;
@@ -155,6 +162,8 @@ export function createSessionRoute(options) {
         }
         const response = json({ ok: true, expiresIn }, 200);
         response.headers.append("set-cookie", sessionCookie(options.cookieName, idToken, expiresIn, isHttps(request, url)));
+        if (!refresh)
+            response.headers.append("set-cookie", clearedCookie(signedOutName, isHttps(request, url)));
         return response;
     }
     function DELETE(request) {
@@ -163,6 +172,7 @@ export function createSessionRoute(options) {
             return json({ error: "Cross-site request refused." }, 403);
         const response = new Response(null, { status: 204, headers: NO_STORE });
         response.headers.append("set-cookie", clearedCookie(options.cookieName, isHttps(request, url)));
+        response.headers.append("set-cookie", sessionCookie(signedOutName, "1", SIGNED_OUT_SECONDS, isHttps(request, url)));
         return response;
     }
     return { POST, DELETE };

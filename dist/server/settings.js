@@ -1,0 +1,78 @@
+import { parseRanges, proxyHeadersTrusted } from "./ip.js";
+const GUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const read = (env, name) => env[name]?.trim() || undefined;
+const list = (value) => (value ?? "")
+    .split(/[\s,]+/)
+    .map((item) => item.trim())
+    .filter(Boolean);
+let rangeCache;
+function rangesFor(source) {
+    if (!rangeCache || rangeCache.source !== source) {
+        rangeCache = { source, ranges: parseRanges(source) };
+    }
+    return rangeCache.ranges;
+}
+/**
+ * Reads the gate's configuration from the environment on every call, so a
+ * test can stub a variable and see it take effect. Variables:
+ *
+ * - NEXT_PUBLIC_MSAL_TENANT_ID, NEXT_PUBLIC_MSAL_CLIENT_ID: the Entra app
+ * - AUTH_TRUSTED_IP_RANGES: the trusted-network allow list (optional)
+ * - AUTH_ALLOWED_GROUP_IDS: security groups, any one of which is enough (optional)
+ * - TRUST_PROXY_HEADERS=1: trust `x-real-ip` off Vercel. Only behind a proxy that
+ *   overwrites `x-real-ip` with the connecting address; one that passes a client's
+ *   own header through lets anyone claim a trusted address.
+ */
+export function readSettings(env = process.env) {
+    const tenantId = read(env, "NEXT_PUBLIC_MSAL_TENANT_ID");
+    const clientId = read(env, "NEXT_PUBLIC_MSAL_CLIENT_ID");
+    const ranges = rangesFor(read(env, "AUTH_TRUSTED_IP_RANGES"));
+    const trustProxyHeaders = proxyHeadersTrusted(env);
+    const problems = [];
+    const allowedGroups = list(read(env, "AUTH_ALLOWED_GROUP_IDS")).map((g) => g.toLowerCase());
+    const badGroups = allowedGroups.filter((g) => !GUID.test(g));
+    if (badGroups.length > 0) {
+        problems.push(`AUTH_ALLOWED_GROUP_IDS has ${badGroups.length} entr${badGroups.length === 1 ? "y that is not a GUID" : "ies that are not GUIDs"}`);
+    }
+    let entra;
+    if (tenantId && clientId) {
+        if (GUID.test(tenantId) && GUID.test(clientId)) {
+            entra = { tenantId: tenantId.toLowerCase(), clientId: clientId.toLowerCase() };
+        }
+        else {
+            problems.push("NEXT_PUBLIC_MSAL_TENANT_ID / NEXT_PUBLIC_MSAL_CLIENT_ID must be GUIDs");
+        }
+    }
+    else if (tenantId || clientId) {
+        problems.push("only one of NEXT_PUBLIC_MSAL_TENANT_ID / NEXT_PUBLIC_MSAL_CLIENT_ID is set");
+    }
+    if (ranges.invalid.length > 0) {
+        problems.push(`AUTH_TRUSTED_IP_RANGES has ${ranges.invalid.length} unreadable entr${ranges.invalid.length === 1 ? "y" : "ies"}`);
+    }
+    if (ranges.size > 0 && !trustProxyHeaders) {
+        problems.push("AUTH_TRUSTED_IP_RANGES is ignored: not on Vercel and TRUST_PROXY_HEADERS is not 1 (set it only behind a proxy that overwrites x-real-ip)");
+    }
+    return {
+        development: env.NODE_ENV === "development",
+        ranges,
+        trustProxyHeaders,
+        entra,
+        allowedGroups,
+        problems,
+    };
+}
+/** Whether staff off the trusted network have a way in. */
+export function canSignIn(settings) {
+    return Boolean(settings.entra);
+}
+/**
+ * Whether the gate applies at all. FAIL CLOSED: everywhere but
+ * NODE_ENV=development it always applies, and nothing configured means nobody
+ * gets in, never everybody. In development it stays out of the way until
+ * something is configured, so a fresh checkout runs without an app registration.
+ */
+export function isGateEnforced(settings) {
+    if (!settings.development)
+        return true;
+    return settings.ranges.size > 0 || canSignIn(settings);
+}

@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "description": "Entra ID (MSAL SPA) sign-in plus a trusted-network IP allow list for Next.js apps. Fails closed.",
   "type": "module",
-  "license": "UNLICENSED",
+  "license": "MIT",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/Powerhouse-ICT/ph-auth.git"

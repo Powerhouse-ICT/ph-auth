@@ -60,5 +60,7 @@ describe("readSettings", () => {
     const s = readSettings({ AUTH_TRUSTED_IP_RANGES: "192.0.2.0/24" });
     expect(s.trustProxyHeaders).toBe(false);
     expect(s.problems.join()).toMatch(/ignored/);
+    // The hint says the proxy must overwrite the header, not pass a client's through.
+    expect(s.problems.join()).toMatch(/overwrites x-real-ip/);
   });
 });

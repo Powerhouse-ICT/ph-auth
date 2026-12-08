@@ -33,7 +33,9 @@ export type Env = Record<string, string | undefined>;
  * - NEXT_PUBLIC_MSAL_TENANT_ID, NEXT_PUBLIC_MSAL_CLIENT_ID: the Entra app
  * - AUTH_TRUSTED_IP_RANGES: the trusted-network allow list (optional)
  * - AUTH_ALLOWED_GROUP_IDS: security groups, any one of which is enough (optional)
- * - TRUST_PROXY_HEADERS=1: trust `x-real-ip` off Vercel (behind your own proxy)
+ * - TRUST_PROXY_HEADERS=1: trust `x-real-ip` off Vercel. Only behind a proxy that
+ *   overwrites `x-real-ip` with the connecting address; one that passes a client's
+ *   own header through lets anyone claim a trusted address.
  */
 export declare function readSettings(env?: Env): GateSettings;
 /** Whether staff off the trusted network have a way in. */

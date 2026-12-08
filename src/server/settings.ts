@@ -56,7 +56,9 @@ function rangesFor(source: string | undefined): TrustedRanges {
  * - NEXT_PUBLIC_MSAL_TENANT_ID, NEXT_PUBLIC_MSAL_CLIENT_ID: the Entra app
  * - AUTH_TRUSTED_IP_RANGES: the trusted-network allow list (optional)
  * - AUTH_ALLOWED_GROUP_IDS: security groups, any one of which is enough (optional)
- * - TRUST_PROXY_HEADERS=1: trust `x-real-ip` off Vercel (behind your own proxy)
+ * - TRUST_PROXY_HEADERS=1: trust `x-real-ip` off Vercel. Only behind a proxy that
+ *   overwrites `x-real-ip` with the connecting address; one that passes a client's
+ *   own header through lets anyone claim a trusted address.
  */
 export function readSettings(env: Env = process.env): GateSettings {
   const tenantId = read(env, "NEXT_PUBLIC_MSAL_TENANT_ID");
@@ -84,7 +86,7 @@ export function readSettings(env: Env = process.env): GateSettings {
     problems.push(`AUTH_TRUSTED_IP_RANGES has ${ranges.invalid.length} unreadable entr${ranges.invalid.length === 1 ? "y" : "ies"}`);
   }
   if (ranges.size > 0 && !trustProxyHeaders) {
-    problems.push("AUTH_TRUSTED_IP_RANGES is ignored: not on Vercel and TRUST_PROXY_HEADERS is not 1");
+    problems.push("AUTH_TRUSTED_IP_RANGES is ignored: not on Vercel and TRUST_PROXY_HEADERS is not 1 (set it only behind a proxy that overwrites x-real-ip)");
   }
 
   return {

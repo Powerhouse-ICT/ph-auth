@@ -36,7 +36,7 @@ Peer dependencies are optional: `@azure/msal-browser` for `./client` and
 | `NEXT_PUBLIC_MSAL_CLIENT_ID` | SPA app registration client id (GUID) |
 | `AUTH_TRUSTED_IP_RANGES` | Optional. CIDRs or hosts, comma or space separated, e.g. `203.0.113.0/24, 2001:db8::/32` |
 | `AUTH_ALLOWED_GROUP_IDS` | Optional. Group object ids (GUIDs, any case); the token must carry one of them. Users in more than 200 groups get no `groups` claim from Entra: emit only groups assigned to the app, or they are refused with `reason=groups-overage` |
-| `TRUST_PROXY_HEADERS` | Optional. `1` means trust `x-real-ip` off Vercel |
+| `TRUST_PROXY_HEADERS` | Optional. `1` means trust `x-real-ip` off Vercel. Set it only when every request reaches the app through a proxy that **overwrites** `x-real-ip` with the connecting address (nginx: `proxy_set_header X-Real-IP $remote_addr;`). A proxy that passes a client's own header through lets anyone off-network claim an office address and skip sign-in |
 
 ## Use (Next 16)
 
@@ -124,6 +124,22 @@ a page that calls `completeSignIn` straight away bounces them back to Microsoft.
 Have the app note the sign-out (for example a sessionStorage key set just before
 `signOut`) and show a "Sign in" button instead of calling `completeSignIn` while
 the note is there. Clear the note when the button is clicked.
+
+### Development mode comes from `NODE_ENV` only
+
+The gate may be off only when `NODE_ENV=development` and nothing is configured.
+An app whose local container runs `next start` (so `NODE_ENV=production`) and keeps
+its own environment name elsewhere maps it in, on the server, through `settings`:
+
+```ts
+import { readSettings } from "@powerhouse-ict/entra-gate";
+const settings = () =>
+  readSettings({ ...process.env, NODE_ENV: process.env.APP_ENV === "development" ? "development" : process.env.NODE_ENV });
+// createGate({ cookieName, settings }) and createSessionRoute({ cookieName, settings })
+```
+
+Never set that variable in a deployed environment: it is what lets an unconfigured
+gate open.
 
 ## Behaviour
 

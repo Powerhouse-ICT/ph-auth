@@ -6,13 +6,17 @@ export type IdTokenClaims = JWTPayload & {
     name?: string;
     preferred_username?: string;
     groups?: string[];
+    /** Present instead of `groups` when the user is in more groups than fit (Entra's overage marker). */
+    _claim_names?: {
+        groups?: string;
+    };
 };
 export type Verified = {
     ok: true;
     claims: IdTokenClaims;
 } | {
     ok: false;
-    reason: "invalid" | "not-in-group";
+    reason: "invalid" | "not-in-group" | "groups-overage";
 };
 /**
  * Checks an Entra ID token the browser got from MSAL: Entra's RS256 signature,
@@ -21,7 +25,8 @@ export type Verified = {
  * date. The tenant and object ids are then checked as well.
  *
  * With `allowedGroups` set, the token must carry one of them in its `groups`
- * claim (the app registration must emit security groups).
+ * claim (the app registration must emit security groups). Group ids are
+ * compared without regard to case.
  *
  * Never throws: a bad token is just not a pass.
  */

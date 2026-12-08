@@ -5,8 +5,9 @@
 export declare const DEFAULT_AUTH_PREFIX = "/auth/";
 /**
  * Where to send someone after signing in, kept to this site. Anything that is
- * not a plain same-origin path (`//evil.example`, `/\evil.example`, a full URL,
- * or a path back into the sign-in flow) falls back to "/", so the sign-in flow
+ * not a plain same-origin path (`//evil.example`, `/\evil.example`, dot-segment
+ * spellings such as `/.//evil.example`, a full URL, or a path back into the
+ * sign-in flow) falls back to "/", so the sign-in flow
  * cannot bounce a member of staff somewhere else.
  */
 export declare function safeReturnPath(value: string | null | undefined, authPrefix?: string): string;

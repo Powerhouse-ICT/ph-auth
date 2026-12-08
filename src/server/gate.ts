@@ -9,7 +9,8 @@ export type AccessReason =
   | "signed-in"
   | "sign-in-required"
   | "sign-in-unavailable"
-  | "not-in-group";
+  | "not-in-group"
+  | "groups-overage";
 
 export type AccessDecision = {
   allow: boolean;
@@ -68,7 +69,7 @@ export async function decideAccess(
     const verify = options.verify ?? verifyIdToken;
     const verified = await verify(token, settings.entra, settings.allowedGroups);
     if (verified.ok) return { allow: true, reason: "signed-in", claims: verified.claims };
-    if (verified.reason === "not-in-group") return { allow: false, reason: "not-in-group" };
+    if (verified.reason !== "invalid") return { allow: false, reason: verified.reason };
   }
 
   return { allow: false, reason: "sign-in-required" };

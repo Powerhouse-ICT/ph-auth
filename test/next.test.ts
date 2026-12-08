@@ -97,6 +97,23 @@ describe("createGate", () => {
     expect((await res.json()).error).toContain("Test");
   });
 
+  it("403 with its own reason for group overage", async () => {
+    const env = { ...BASE, AUTH_ALLOWED_GROUP_IDS: GROUP };
+    const token = await keys.sign({ _claim_names: { groups: "src1" } });
+    const res = (await gateFor(env)(req("/api/data", { authorization: `Bearer ${token}` })))!;
+    expect(res.status).toBe(403);
+    expect((await res.json()).reason).toBe("groups-overage");
+    const page = (await gateFor(env)(req("/", { authorization: `Bearer ${token}` })))!;
+    expect(new URL(page.headers.get("location")!).searchParams.get("reason")).toBe("groups-overage");
+  });
+
+  it("serves Next's build output to signed-out visitors (the sign-in page needs its scripts)", async () => {
+    const gate = gateFor(BASE);
+    expect(await gate(req("/_next/static/chunks/main-app.js"))).toBeUndefined();
+    expect(await gate(req("/_next/image?url=%2Flogo.png&w=64&q=75"))).toBeUndefined();
+    expect((await gate(req("/_next/static/../../api/data")))?.status).toBe(401);
+  });
+
   it("FAIL CLOSED: production with nothing configured refuses everyone", async () => {
     const res = (await gateFor({ NODE_ENV: "production" })(req("/")))!;
     expect(res.status).toBe(302);
@@ -152,6 +169,28 @@ describe("createSessionRoute", () => {
     const res = await route().POST(post({ idToken: bad }));
     expect(res.status).toBe(401);
     expect(res.headers.get("set-cookie")).toBeNull();
+  });
+
+  it("413, not a silently dropped cookie, for a token too big to keep", async () => {
+    const groups = Array.from({ length: 120 }, (_, i) => `00000000-0000-0000-0000-${String(i).padStart(12, "0")}`);
+    const big = await keys.sign({ groups });
+    expect(big.length).toBeGreaterThan(4000);
+    const res = await route().POST(post({ idToken: big }, { origin: "https://app.example" }));
+    expect(res.status).toBe(413);
+    expect((await res.json()).reason).toBe("token-too-large");
+    expect(res.headers.get("set-cookie")).toBeNull();
+  });
+
+  it("refuses group overage at sign-in with its own reason", async () => {
+    const r = createSessionRoute({
+      cookieName: COOKIE,
+      settings: () => readSettings({ ...BASE, AUTH_ALLOWED_GROUP_IDS: GROUP }),
+      verify: (t, e, g) => verifyIdToken(t, e, g, keys.jwks),
+    });
+    const token = await keys.sign({ _claim_names: { groups: "src1" } });
+    const res = await r.POST(post({ idToken: token }, { origin: "https://app.example" }));
+    expect(res.status).toBe(403);
+    expect((await res.json()).reason).toBe("groups-overage");
   });
 
   it("400 for a malformed body or a non-JWT (no cookie injection)", async () => {

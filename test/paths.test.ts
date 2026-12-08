@@ -17,6 +17,12 @@ describe("safeReturnPath", () => {
       "javascript:alert(1)",
       "/auth/login",
       "/auth/../auth/login",
+      // dot-segment spellings that normalise to a protocol-relative URL
+      "/.//evil.example",
+      "/..//evil.example",
+      "/%2e//evil.example",
+      "/x/..//evil.example",
+      "/./\\evil.example",
     ]) {
       expect(safeReturnPath(bad), String(bad)).toBe("/");
     }
@@ -31,7 +37,17 @@ describe("publicPathMatcher", () => {
   });
 
   it("lets the sign-in flow, base files and the app's list through", () => {
-    for (const p of ["/auth/login", "/auth/session", "/favicon.ico", "/api/health", "/icons/a.png", "/logo.svg"]) {
+    for (const p of [
+      "/auth/login",
+      "/auth/session",
+      "/favicon.ico",
+      "/api/health",
+      "/icons/a.png",
+      "/logo.svg",
+      // Next's build output, so the sign-in page's own scripts load
+      "/_next/static/chunks/app.js",
+      "/_next/image?url=%2Flogo.png&w=64&q=75",
+    ]) {
       expect(isPublic(p), p).toBe(true);
     }
   });
@@ -47,6 +63,8 @@ describe("publicPathMatcher", () => {
       "/icons/../api/secret",
       "/a/b.svg",
       "/api/x.svg",
+      "/_next/data/x.json",
+      "/_next/static/../../api/secret",
       "relative",
     ]) {
       expect(isPublic(p), p).toBe(false);

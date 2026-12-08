@@ -32,8 +32,8 @@ export async function decideAccess(request, settings, options = {}) {
         const verified = await verify(token, settings.entra, settings.allowedGroups);
         if (verified.ok)
             return { allow: true, reason: "signed-in", claims: verified.claims };
-        if (verified.reason === "not-in-group")
-            return { allow: false, reason: "not-in-group" };
+        if (verified.reason !== "invalid")
+            return { allow: false, reason: verified.reason };
     }
     return { allow: false, reason: "sign-in-required" };
 }

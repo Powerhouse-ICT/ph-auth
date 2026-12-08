@@ -27,6 +27,11 @@ export function readSettings(env = process.env) {
     const ranges = rangesFor(read(env, "AUTH_TRUSTED_IP_RANGES"));
     const trustProxyHeaders = proxyHeadersTrusted(env);
     const problems = [];
+    const allowedGroups = list(read(env, "AUTH_ALLOWED_GROUP_IDS")).map((g) => g.toLowerCase());
+    const badGroups = allowedGroups.filter((g) => !GUID.test(g));
+    if (badGroups.length > 0) {
+        problems.push(`AUTH_ALLOWED_GROUP_IDS has ${badGroups.length} entr${badGroups.length === 1 ? "y that is not a GUID" : "ies that are not GUIDs"}`);
+    }
     let entra;
     if (tenantId && clientId) {
         if (GUID.test(tenantId) && GUID.test(clientId)) {
@@ -50,7 +55,7 @@ export function readSettings(env = process.env) {
         ranges,
         trustProxyHeaders,
         entra,
-        allowedGroups: list(read(env, "AUTH_ALLOWED_GROUP_IDS")),
+        allowedGroups,
         problems,
     };
 }

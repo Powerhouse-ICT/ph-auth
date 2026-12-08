@@ -15,7 +15,7 @@ export type TrustedRanges = {
     /** Entries that could not be read. Kept, not thrown, so one typo does not lock out every other range. */
     invalid: string[];
 };
-/** `::ffff:10.0.0.1` → `10.0.0.1`; undefined for anything that is not an address. */
+/** `::ffff:192.0.2.1` → `192.0.2.1`; undefined for anything that is not an address. */
 export declare function normaliseIp(raw: string): string | undefined;
 /** Comma- or whitespace-separated CIDR ranges, IPv4 or IPv6. A bare address is one host. */
 export declare function parseRanges(source: string | undefined): TrustedRanges;

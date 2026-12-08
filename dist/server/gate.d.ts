@@ -1,6 +1,6 @@
 import { type EntraSettings, type GateSettings } from "./settings.js";
 import { type IdTokenClaims, type Verified } from "./token.js";
-export type AccessReason = "gate-off" | "public" | "trusted-network" | "signed-in" | "sign-in-required" | "sign-in-unavailable" | "not-in-group";
+export type AccessReason = "gate-off" | "public" | "trusted-network" | "signed-in" | "sign-in-required" | "sign-in-unavailable" | "not-in-group" | "groups-overage";
 export type AccessDecision = {
     allow: boolean;
     reason: AccessReason;

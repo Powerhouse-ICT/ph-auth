@@ -13,11 +13,13 @@ export type IdTokenClaims = JWTPayload & {
   name?: string;
   preferred_username?: string;
   groups?: string[];
+  /** Present instead of `groups` when the user is in more groups than fit (Entra's overage marker). */
+  _claim_names?: { groups?: string };
 };
 
 export type Verified =
   | { ok: true; claims: IdTokenClaims }
-  | { ok: false; reason: "invalid" | "not-in-group" };
+  | { ok: false; reason: "invalid" | "not-in-group" | "groups-overage" };
 
 /** A real ID token is a few KB; anything far bigger is not one. */
 const MAX_TOKEN_LENGTH = 16 * 1024;
@@ -45,7 +47,8 @@ function tenantKeys(tenantId: string): JWTVerifyGetKey {
  * date. The tenant and object ids are then checked as well.
  *
  * With `allowedGroups` set, the token must carry one of them in its `groups`
- * claim (the app registration must emit security groups).
+ * claim (the app registration must emit security groups). Group ids are
+ * compared without regard to case.
  *
  * Never throws: a bad token is just not a pass.
  */
@@ -76,8 +79,18 @@ export async function verifyIdToken(
   }
 
   if (allowedGroups.length > 0) {
-    const groups = Array.isArray(claims.groups) ? claims.groups : [];
-    if (!allowedGroups.some((group) => groups.includes(group))) {
+    // Over Entra's limit (200 in a JWT) the claim is left out and only a marker
+    // is sent. That is not "not a member": say so, so an operator can tell them
+    // apart (fix: emit only groups assigned to the app, or use app roles).
+    if (!Array.isArray(claims.groups) && claims._claim_names?.groups) {
+      return { ok: false, reason: "groups-overage" };
+    }
+    const groups = new Set(
+      (Array.isArray(claims.groups) ? claims.groups : [])
+        .filter((g): g is string => typeof g === "string")
+        .map((g) => g.toLowerCase()),
+    );
+    if (!allowedGroups.some((group) => groups.has(group.toLowerCase()))) {
       return { ok: false, reason: "not-in-group" };
     }
   }

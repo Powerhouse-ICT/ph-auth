@@ -50,8 +50,8 @@ export function createGate(options) {
             return undefined;
         options.onDeny?.(decision, pathname);
         if (isApi(pathname)) {
-            if (decision.reason === "not-in-group") {
-                return json({ error: `Your account is not in a group that may use ${appName}.`, reason: decision.reason }, 403);
+            if (decision.reason === "not-in-group" || decision.reason === "groups-overage") {
+                return json({ error: groupRefusal(decision.reason, appName), reason: decision.reason }, 403);
             }
             return json({ error: "Sign in to use this API.", reason: decision.reason }, 401);
         }
@@ -61,6 +61,13 @@ export function createGate(options) {
             login.searchParams.set("reason", decision.reason);
         return new Response(null, { status: 302, headers: { ...NO_STORE, location: login.toString() } });
     };
+}
+/** Name plus value a browser reliably keeps (RFC 6265 asks for at least 4096 bytes per cookie). */
+const MAX_COOKIE_BYTES = 4000;
+function groupRefusal(reason, appName) {
+    return reason === "groups-overage"
+        ? `Your account is in too many groups for ${appName} to check. Ask IT to send only the groups assigned to the app.`
+        : `Your account is not in a group that may use ${appName}.`;
 }
 /**
  * The `/auth/session` route: POST `{ idToken }` checks the token exactly as
@@ -98,15 +105,21 @@ export function createSessionRoute(options) {
         const verify = options.verify ?? verifyIdToken;
         const verified = await verify(idToken, current.entra, current.allowedGroups);
         if (!verified.ok) {
-            const forbidden = verified.reason === "not-in-group";
+            const reason = verified.reason;
+            const forbidden = reason !== "invalid";
             return json({
-                error: forbidden
-                    ? `Your account is not in a group that may use ${appName}.`
+                error: reason !== "invalid"
+                    ? groupRefusal(reason, appName)
                     : "That sign-in could not be verified.",
                 reason: verified.reason,
             }, forbidden ? 403 : 401);
         }
         const expiresIn = Math.max(0, (verified.claims.exp ?? 0) - Math.floor(Date.now() / 1000));
+        // Browsers silently drop a cookie over ~4 KB, which would loop sign-in
+        // forever. Refuse it plainly instead (usually a token carrying many groups).
+        if (options.cookieName.length + 1 + idToken.length > MAX_COOKIE_BYTES) {
+            return json({ error: "Your sign-in token is too large to keep (often too many groups in it).", reason: "token-too-large" }, 413);
+        }
         const response = json({ ok: true, expiresIn }, 200);
         response.headers.append("set-cookie", sessionCookie(options.cookieName, idToken, expiresIn, url.protocol === "https:"));
         return response;

@@ -21,7 +21,7 @@ export type TrustedRanges = {
 // An IPv4 address carried in IPv6 form, as dual-stack servers report it.
 const IPV4_MAPPED = /^::ffff:(\d{1,3}(?:\.\d{1,3}){3})$/i;
 
-/** `::ffff:10.0.0.1` → `10.0.0.1`; undefined for anything that is not an address. */
+/** `::ffff:192.0.2.1` → `192.0.2.1`; undefined for anything that is not an address. */
 export function normaliseIp(raw: string): string | undefined {
   const value = raw.trim();
   const address = IPV4_MAPPED.exec(value)?.[1] ?? value;

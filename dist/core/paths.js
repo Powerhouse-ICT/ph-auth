@@ -5,8 +5,9 @@
 export const DEFAULT_AUTH_PREFIX = "/auth/";
 /**
  * Where to send someone after signing in, kept to this site. Anything that is
- * not a plain same-origin path (`//evil.example`, `/\evil.example`, a full URL,
- * or a path back into the sign-in flow) falls back to "/", so the sign-in flow
+ * not a plain same-origin path (`//evil.example`, `/\evil.example`, dot-segment
+ * spellings such as `/.//evil.example`, a full URL, or a path back into the
+ * sign-in flow) falls back to "/", so the sign-in flow
  * cannot bounce a member of staff somewhere else.
  */
 export function safeReturnPath(value, authPrefix = DEFAULT_AUTH_PREFIX) {
@@ -17,6 +18,9 @@ export function safeReturnPath(value, authPrefix = DEFAULT_AUTH_PREFIX) {
     try {
         const url = new URL(value, "http://localhost");
         if (url.origin !== "http://localhost")
+            return "/";
+        // Check the normalised path too: `/.//evil.example` parses to `//evil.example`.
+        if (url.pathname.startsWith("//") || url.pathname.includes("\\"))
             return "/";
         if (url.pathname.startsWith(authPrefix))
             return "/";
@@ -29,6 +33,12 @@ export function safeReturnPath(value, authPrefix = DEFAULT_AUTH_PREFIX) {
 /** Always public, whatever the app adds. */
 const BASE_EXACT = ["/favicon.ico", "/robots.txt", "/manifest.webmanifest"];
 /**
+ * Next's build output: the sign-in page's own scripts load from here, so gating
+ * it would lock out everyone off the trusted network. It holds only the built
+ * app (the same for every visitor), never data.
+ */
+const BASE_PREFIXES = ["/_next/static/", "/_next/image"];
+/**
  * Builds the test for which paths skip the gate. The sign-in flow and a few
  * browser fetches are always public; the app names the rest. Matching is on
  * the decoded, normalised pathname a URL parser produced, never a raw string,
@@ -37,7 +47,7 @@ const BASE_EXACT = ["/favicon.ico", "/robots.txt", "/manifest.webmanifest"];
 export function publicPathMatcher(paths = {}) {
     const authPrefix = paths.authPrefix ?? DEFAULT_AUTH_PREFIX;
     const exact = new Set([...BASE_EXACT, ...(paths.exact ?? [])]);
-    const prefixes = [authPrefix, ...(paths.prefixes ?? [])];
+    const prefixes = [authPrefix, ...BASE_PREFIXES, ...(paths.prefixes ?? [])];
     const patterns = paths.patterns ?? [];
     return (pathname) => {
         const path = normalisePath(pathname);

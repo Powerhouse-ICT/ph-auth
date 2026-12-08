@@ -84,6 +84,23 @@ describe("verifyIdToken", () => {
     expect(await verifyIdToken(noClaim, ENTRA, [GROUP], keys.jwks)).toEqual({ ok: false, reason: "not-in-group" });
   });
 
+  it("compares group ids without regard to case", async () => {
+    const upper = await keys.sign({ groups: [GROUP.toUpperCase()] });
+    expect((await verifyIdToken(upper, ENTRA, [GROUP], keys.jwks)).ok).toBe(true);
+    const lower = await keys.sign({ groups: [GROUP] });
+    expect((await verifyIdToken(lower, ENTRA, [GROUP.toUpperCase()], keys.jwks)).ok).toBe(true);
+  });
+
+  it("reports group overage apart from not-in-group", async () => {
+    const overage = await keys.sign({
+      _claim_names: { groups: "src1" },
+      _claim_sources: { src1: { endpoint: "https://graph.microsoft.com/v1.0/users/x/getMemberObjects" } },
+    });
+    expect(await verifyIdToken(overage, ENTRA, [GROUP], keys.jwks)).toEqual({ ok: false, reason: "groups-overage" });
+    // With no group check configured, an overage token is fine.
+    expect((await verifyIdToken(overage, ENTRA, [], keys.jwks)).ok).toBe(true);
+  });
+
   it("uses the configured ids, not the token's", () => {
     expect(TENANT).not.toBe(OTHER_TENANT);
     expect(CLIENT).not.toBe(OTHER_CLIENT);

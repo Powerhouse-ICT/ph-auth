@@ -20,7 +20,8 @@ function tenantKeys(tenantId) {
  * date. The tenant and object ids are then checked as well.
  *
  * With `allowedGroups` set, the token must carry one of them in its `groups`
- * claim (the app registration must emit security groups).
+ * claim (the app registration must emit security groups). Group ids are
+ * compared without regard to case.
  *
  * Never throws: a bad token is just not a pass.
  */
@@ -44,8 +45,16 @@ export async function verifyIdToken(token, entra, allowedGroups = [], keys = ten
         return { ok: false, reason: "invalid" };
     }
     if (allowedGroups.length > 0) {
-        const groups = Array.isArray(claims.groups) ? claims.groups : [];
-        if (!allowedGroups.some((group) => groups.includes(group))) {
+        // Over Entra's limit (200 in a JWT) the claim is left out and only a marker
+        // is sent. That is not "not a member": say so, so an operator can tell them
+        // apart (fix: emit only groups assigned to the app, or use app roles).
+        if (!Array.isArray(claims.groups) && claims._claim_names?.groups) {
+            return { ok: false, reason: "groups-overage" };
+        }
+        const groups = new Set((Array.isArray(claims.groups) ? claims.groups : [])
+            .filter((g) => typeof g === "string")
+            .map((g) => g.toLowerCase()));
+        if (!allowedGroups.some((group) => groups.has(group.toLowerCase()))) {
             return { ok: false, reason: "not-in-group" };
         }
     }

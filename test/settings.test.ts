@@ -21,19 +21,29 @@ describe("fail closed", () => {
   });
 });
 
+const G1 = "00000000-0000-0000-0000-0000000000a1";
+const G2 = "00000000-0000-0000-0000-0000000000a2";
+const G3 = "00000000-0000-0000-0000-0000000000a3";
+
 describe("readSettings", () => {
   it("reads both ids, groups and ranges", () => {
     const s = readSettings({
       ...IDS,
-      AUTH_ALLOWED_GROUP_IDS: " g1, g2 g3 ",
+      AUTH_ALLOWED_GROUP_IDS: ` ${G1.toUpperCase()}, ${G2} ${G3} `,
       AUTH_TRUSTED_IP_RANGES: "192.0.2.0/24",
       VERCEL: "1",
     });
     expect(s.entra).toEqual({ tenantId: TENANT, clientId: CLIENT });
-    expect(s.allowedGroups).toEqual(["g1", "g2", "g3"]);
+    expect(s.allowedGroups).toEqual([G1, G2, G3]);
     expect(s.ranges.size).toBe(1);
     expect(s.trustProxyHeaders).toBe(true);
     expect(s.problems).toEqual([]);
+  });
+
+  it("reports group ids that are not GUIDs, without echoing them", () => {
+    const s = readSettings({ ...IDS, AUTH_ALLOWED_GROUP_IDS: "Staff, finance-team" });
+    expect(s.problems.join(" ")).toMatch(/AUTH_ALLOWED_GROUP_IDS has 2 entries that are not GUIDs/);
+    expect(s.problems.join(" ")).not.toMatch(/Staff|finance/);
   });
 
   it("treats a half-set or malformed app as not configured, and says why without echoing values", () => {

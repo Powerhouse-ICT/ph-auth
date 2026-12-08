@@ -28,7 +28,7 @@ Peer dependencies are optional: `@azure/msal-browser` for `./client` and
 | `NEXT_PUBLIC_MSAL_TENANT_ID` | Entra tenant id (GUID) |
 | `NEXT_PUBLIC_MSAL_CLIENT_ID` | SPA app registration client id (GUID) |
 | `AUTH_TRUSTED_IP_RANGES` | Optional. CIDRs or hosts, comma or space separated, e.g. `203.0.113.0/24, 2001:db8::/32` |
-| `AUTH_ALLOWED_GROUP_IDS` | Optional. Group object ids; the token must carry one of them |
+| `AUTH_ALLOWED_GROUP_IDS` | Optional. Group object ids (GUIDs, any case); the token must carry one of them. Users in more than 200 groups get no `groups` claim from Entra: emit only groups assigned to the app, or they are refused with `reason=groups-overage` |
 | `TRUST_PROXY_HEADERS` | Optional. `1` means trust `x-real-ip` off Vercel |
 
 ## Use (Next 16)
@@ -48,7 +48,14 @@ const gate = createGate({
 export async function proxy(request: NextRequest) {
   return (await gate(request)) ?? NextResponse.next();
 }
+
+// Optional: skip the proxy for build output. The gate already treats
+// /_next/static/ and /_next/image as public, so this only saves work.
+export const config = { matcher: ["/((?!_next/static|_next/image|favicon.ico).*)"] };
 ```
+
+Next's `basePath` is not supported: the gate matches and redirects on the path
+from the site root. None of the Powerhouse apps set it.
 
 `app/auth/session/route.ts`:
 
@@ -78,10 +85,13 @@ Use `useSessionRefresh` from `./react` in the layout so the cookie stays fresh.
 | Public path, trusted IP, valid token | through | through |
 | No or invalid token | `401` JSON | `302` to `/auth/login?returnTo=…` |
 | Valid token, not in an allowed group | `403` JSON | `302` with `reason=not-in-group` |
+| Valid token, group claim left out (over 200 groups) | `403` JSON | `302` with `reason=groups-overage` |
 | Production, nothing configured | `401` JSON | `302` with `reason=sign-in-unavailable` |
 
 A Bearer token wins over the cookie. The session route refuses cross-site posts
-and stores only a token that would pass the gate.
+and stores only a token that would pass the gate. A token too big for a cookie
+(about 4 KB, usually from many groups) is refused with `413` and
+`reason=token-too-large`, rather than set and silently dropped by the browser.
 
 ## Develop
 

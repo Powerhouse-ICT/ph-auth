@@ -22,6 +22,7 @@ import {
 } from "@azure/msal-browser";
 
 import { safeReturnPath } from "../core/paths.js";
+import { clearSignedIn, markSignedIn, SIGNED_IN_FLAG } from "./flag.js";
 
 export { safeReturnPath };
 
@@ -34,6 +35,8 @@ export type MsalSessionConfig = {
   sessionPath?: string;
   /** Default ["User.Read"]; the ID token comes back alongside. */
   scopes?: string[];
+  /** sessionStorage key marking this tab signed in, read by `useSessionRefresh`. Default "entra-gate-signed-in". */
+  signedInFlag?: string;
 };
 
 export type SessionResult =
@@ -66,6 +69,7 @@ export function createMsalSession(config: MsalSessionConfig) {
   const tenantId = config.tenantId?.trim();
   const sessionPath = config.sessionPath ?? "/auth/session";
   const scopes = config.scopes ?? ["User.Read"];
+  const signedInFlag = config.signedInFlag ?? SIGNED_IN_FLAG;
   const isConfigured = Boolean(clientId && tenantId);
 
   const redirectUri = () => config.redirectUri?.trim() || window.location.origin;
@@ -140,6 +144,8 @@ export function createMsalSession(config: MsalSessionConfig) {
     if (idToken) {
       const stored = await storeSession(idToken);
       if (!stored.ok) return { kind: "refused", status: stored.status, reason: stored.reason };
+      // So useSessionRefresh keeps this tab's cookie fresh.
+      markSignedIn(signedInFlag);
       // The return path travelled out and back in `state`; it is untrusted, so re-check it.
       return { kind: "signed-in", returnTo: safeReturnPath(result?.state || returnTo) };
     }
@@ -165,6 +171,7 @@ export function createMsalSession(config: MsalSessionConfig) {
 
   /** Clears the cookie, then signs out of Microsoft, so the next person on a shared device is asked who they are. */
   async function signOut(): Promise<void> {
+    clearSignedIn(signedInFlag);
     await fetch(sessionPath, { method: "DELETE", credentials: "same-origin" });
     if (!isConfigured) return;
     const app = await client();

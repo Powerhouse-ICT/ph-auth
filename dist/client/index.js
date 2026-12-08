@@ -17,6 +17,7 @@
  */
 import { InteractionRequiredAuthError, PublicClientApplication, } from "@azure/msal-browser";
 import { safeReturnPath } from "../core/paths.js";
+import { clearSignedIn, markSignedIn, SIGNED_IN_FLAG } from "./flag.js";
 export { safeReturnPath };
 // Refresh once the token has less than this left, so the cookie never lapses
 // between two refreshes.
@@ -36,6 +37,7 @@ export function createMsalSession(config) {
     const tenantId = config.tenantId?.trim();
     const sessionPath = config.sessionPath ?? "/auth/session";
     const scopes = config.scopes ?? ["User.Read"];
+    const signedInFlag = config.signedInFlag ?? SIGNED_IN_FLAG;
     const isConfigured = Boolean(clientId && tenantId);
     const redirectUri = () => config.redirectUri?.trim() || window.location.origin;
     let ready;
@@ -107,6 +109,8 @@ export function createMsalSession(config) {
             const stored = await storeSession(idToken);
             if (!stored.ok)
                 return { kind: "refused", status: stored.status, reason: stored.reason };
+            // So useSessionRefresh keeps this tab's cookie fresh.
+            markSignedIn(signedInFlag);
             // The return path travelled out and back in `state`; it is untrusted, so re-check it.
             return { kind: "signed-in", returnTo: safeReturnPath(result?.state || returnTo) };
         }
@@ -128,6 +132,7 @@ export function createMsalSession(config) {
     }
     /** Clears the cookie, then signs out of Microsoft, so the next person on a shared device is asked who they are. */
     async function signOut() {
+        clearSignedIn(signedInFlag);
         await fetch(sessionPath, { method: "DELETE", credentials: "same-origin" });
         if (!isConfigured)
             return;

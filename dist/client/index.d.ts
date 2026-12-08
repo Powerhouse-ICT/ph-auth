@@ -9,6 +9,8 @@ export type MsalSessionConfig = {
     sessionPath?: string;
     /** Default ["User.Read"]; the ID token comes back alongside. */
     scopes?: string[];
+    /** sessionStorage key marking this tab signed in, read by `useSessionRefresh`. Default "entra-gate-signed-in". */
+    signedInFlag?: string;
 };
 export type SessionResult = {
     ok: true;

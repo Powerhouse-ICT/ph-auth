@@ -5,52 +5,18 @@
  *
  *   useSessionRefresh(async () => (await import("@/lib/msal")).session);
  *
- * Mark the tab after a sign-in with `markSignedIn()`, and clear it on sign-out.
+ * `completeSignIn` marks the tab signed in and `signOut` clears it, so nothing
+ * else needs wiring (`markSignedIn()` / `clearSignedIn()` remain for custom flows).
  */
 import { useEffect } from "react";
 
-export const SIGNED_IN_FLAG = "entra-gate-signed-in";
+import { clearSignedIn, signedInMark, SIGNED_IN_FLAG } from "./flag.js";
+
+export { clearSignedIn, isSignedInHere, markSignedIn, SIGNED_IN_FLAG } from "./flag.js";
 
 // Well inside an Entra ID token's hour: a refresh only fetches a new token once
 // the current one has under ten minutes left, so most ticks cost nothing.
 const DEFAULT_INTERVAL_MS = 5 * 60 * 1000;
-
-function storage(): Storage | undefined {
-  try {
-    return window.sessionStorage;
-  } catch {
-    return undefined;
-  }
-}
-
-/** Marks this tab signed in. Each sign-in gets a fresh mark, so a stale reply cannot clear a newer one. */
-export function markSignedIn(flag: string = SIGNED_IN_FLAG): void {
-  try {
-    storage()?.setItem(flag, `${Date.now()}-${Math.random().toString(36).slice(2)}`);
-  } catch {
-    // Without storage the tab just is not refreshed; the gate sends them to sign in.
-  }
-}
-
-export function clearSignedIn(flag: string = SIGNED_IN_FLAG): void {
-  try {
-    storage()?.removeItem(flag);
-  } catch {
-    // As above.
-  }
-}
-
-function signedInMark(flag: string): string | undefined {
-  try {
-    return storage()?.getItem(flag) || undefined;
-  } catch {
-    return undefined;
-  }
-}
-
-export function isSignedInHere(flag: string = SIGNED_IN_FLAG): boolean {
-  return signedInMark(flag) !== undefined;
-}
 
 type Refreshable = {
   isConfigured: boolean;

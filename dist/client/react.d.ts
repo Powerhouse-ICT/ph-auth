@@ -1,8 +1,4 @@
-export declare const SIGNED_IN_FLAG = "entra-gate-signed-in";
-/** Marks this tab signed in. Each sign-in gets a fresh mark, so a stale reply cannot clear a newer one. */
-export declare function markSignedIn(flag?: string): void;
-export declare function clearSignedIn(flag?: string): void;
-export declare function isSignedInHere(flag?: string): boolean;
+export { clearSignedIn, isSignedInHere, markSignedIn, SIGNED_IN_FLAG } from "./flag.js";
 type Refreshable = {
     isConfigured: boolean;
     refreshSession(): Promise<{
@@ -22,4 +18,3 @@ export declare function useSessionRefresh(load: () => Promise<Refreshable>, opti
     flag?: string;
     intervalMs?: number;
 }): void;
-export {};

@@ -88,7 +88,17 @@ const session = createMsalSession({
 await session.completeSignIn(returnTo); // redirects to Entra, then posts the token to /auth/session
 ```
 
-Use `useSessionRefresh` from `./react` in the layout so the cookie stays fresh.
+`completeSignIn` marks the tab signed in and `signOut` clears the mark, so all that
+is left is `useSessionRefresh` from `./react` in the layout to keep the cookie fresh
+(it does nothing, and never loads MSAL, in a tab nobody signed in):
+
+```ts
+"use client";
+import { useSessionRefresh } from "@powerhouse-ict/entra-gate/react";
+useSessionRefresh(async () => (await import("@/lib/msal")).session);
+```
+
+If you pass `signedInFlag` to `createMsalSession`, pass the same value as `{ flag }` here.
 
 ## Behaviour
 
